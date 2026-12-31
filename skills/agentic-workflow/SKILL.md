@@ -58,7 +58,7 @@ Record actual commands, results, revision, environment, skipped checks and uncer
 
 When `knowledge_check` is `warn`, the guard compares the bound task's working-document content at handoff. Record a meaningful update in its BUGS.md or DEVELOPMENT.md entry after recognized source edits and during significant bound research or integration work. On completion, update that entry and the matching task ID in COMPLETED.md. Update other documents only as warranted by the work.
 
-For significant work without expected source edits, add `--knowledge-task` to the binding command above. Optionally record a handoff explicitly, using the actual status and any additional affected document:
+For significant work without expected source edits, add `--knowledge-task` to the binding command above. For an optional progress update that also changes INSIGHTS.md, run the following command.
 
 ```sh
 python3 "$WORKFLOW_ROOT/agentic_workflow/guard.py" --profile "$PROFILE" record-handoff \
@@ -66,7 +66,9 @@ python3 "$WORKFLOW_ROOT/agentic_workflow/guard.py" --profile "$PROFILE" record-h
   --status progress --document INSIGHTS.md
 ```
 
-Use `progress`, `blocked` or `completed` to describe the actual state. Repeat `--document` for relevant additional documents, or omit it when only the task's usual records need an update. The pilot is advisory, including when provider code enforcement is enabled. Review any reported missing content or stale integration checkpoint and update it truthfully. See [knowledge handoff coverage](../../docs/workflow.md#knowledge-handoff-pilot).
+Use `progress` or `blocked` to keep the task active. After final checks and register updates, run the same command with `--status completed`, even when the pilot is off. Resolve any incomplete handoff. Accepted completion ends task reminders and recovery for this binding. Bind the task again to return with current evidence and applicable approvals.
+
+Repeat `--document` for relevant additional documents, or omit it when only the task's usual records need an update. The pilot is advisory, including when provider code enforcement is enabled. Review any reported missing content or stale integration checkpoint and update it truthfully. See [knowledge handoff coverage](../../docs/workflow.md#knowledge-handoff-pilot).
 
 ## Simplify maintenance
 

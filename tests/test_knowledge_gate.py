@@ -243,6 +243,58 @@ class KnowledgeGateTests(unittest.TestCase):
         self.assert_advisory(self.event("Stop"), "COMPLETED.md")
         self.append_document("COMPLETED.md", "- **DEV-01**: Implemented the change; targeted check passed.\n")
         self.assert_quiet_stop()
+        self.assertEqual(self.cli("status")[1]["status"], "unbound")
+
+    def test_completed_task_stays_quiet_until_fresh_bind(self):
+        self.profile_data["workflow_features"] = {"maintenance": True, "recovery": True, "coordination": True}
+        self.write_profile()
+        self.bind()
+        self.bind(provider="claude")
+        self.validate()
+        self.edit_document("DEVELOPMENT.md", "run the targeted check", "publish the result")
+        self.append_document("COMPLETED.md", "- **DEV-01**: Targeted check passed.\n")
+        _, receipt = self.cli("record-handoff", "--status", "completed")
+        self.assertEqual(receipt["status"], "recorded")
+        self.edit_document("DEVELOPMENT.md", "publish the result", "verify the new control")
+        self.append_document("COMPLETED.md", "- **DEV-01**: Another session updated the results.\n")
+        self.assert_quiet_stop()
+        self.assert_quiet_stop()
+        for event in ("SessionStart", "SubagentStart", "PreCompact", "UserPromptSubmit"):
+            context = self.event(event)["context"]
+            self.assertNotIn("Task DEV-01 evidence", context)
+            self.assertNotIn("Bound task: DEV-01", context)
+        self.assertEqual(self.cli("record-handoff", "--status", "completed")[1]["status"], "recorded")
+        self.assertEqual(self.cli("status")[1]["status"], "unbound")
+        self.assertEqual(self.cli("status", provider="claude")[1]["task_id"], "DEV-01")
+        self.assert_advisory(self.event("Stop", provider="claude"), "DEV-01")
+        write = self.event("PreToolUse", "Write", {"file_path": str(self.repo / "src/app.py")})
+        self.assertEqual(write["decision"], "block")
+        _, bound = self.cli("bind", "--task-id", "DEV-01", "--level", "1")
+        self.assertIn("verify the new control", bound["context"])
+        self.assertIsNone(self.cli("status")[1]["validation_ref"])
+        self.assert_quiet_stop()
+        self.edit_document("DEVELOPMENT.md", "verify the new control", "repeat with fresh evidence")
+        self.assert_advisory(self.event("Stop"), "DEV-01")
+
+    def test_legacy_completion_and_pending_work(self):
+        self.bind()
+        path, = (self.profile.parent / "state").glob("*-codex.json")
+        state = json.loads(path.read_text())
+        handoff = state["knowledge_handoff"]
+        handoff.update(last_status="completed", significant_pending=True)
+        path.write_text(json.dumps(state))
+        self.assert_advisory(self.event("Stop"), "DEV-01")
+        handoff.pop("significant_pending")
+        path.write_text(json.dumps(state))
+        self.assertNotIn("Bound task: DEV-01", self.event("SessionStart")["context"])
+        self.assertEqual(self.cli("status")[1]["status"], "unbound")
+
+    def test_explicit_close_without_knowledge_pilot(self):
+        self.profile_data["knowledge_check"] = "off"
+        self.write_profile()
+        self.bind(provider="claude")
+        self.assertEqual(self.cli("record-handoff", "--status", "completed", provider="claude")[1]["status"], "recorded")
+        self.assertEqual(self.cli("status", provider="claude")[1]["status"], "unbound")
 
     def test_explicit_completed_handoff_validates_both_entries(self):
         self.bind()
@@ -253,6 +305,7 @@ class KnowledgeGateTests(unittest.TestCase):
         self.assertEqual(result["status"], "incomplete", result)
         self.assertTrue(result.get("problems"), result)
         self.assertIn("COMPLETED.md", json.dumps(result["problems"]))
+        self.assertEqual(self.cli("status")[1]["status"], "bound")
         self.append_document("COMPLETED.md", "- **DEV-01**: Implemented the change; targeted check passed.\n")
         code, result = self.cli("record-handoff", "--status", "completed")
         self.assertEqual(code, 0, result)
@@ -262,6 +315,7 @@ class KnowledgeGateTests(unittest.TestCase):
     def test_meaningful_non_code_research_uses_task_record(self):
         self.bind("BUG-01", "--knowledge-task")
         self.assert_advisory(self.event("Stop"), "BUG-01")
+        self.assertEqual(self.cli("status")[1]["status"], "bound")
         self.assert_quiet_stop()
         self.edit_document("BUGS.md", "Next: reproduce.", "Finding: reproduction confirmed on the control.\nNext: compare the baseline.")
         code, result = self.cli("record-handoff", "--status", "progress")
@@ -289,6 +343,7 @@ class KnowledgeGateTests(unittest.TestCase):
                                 "--document", "DECISIONS.md")
         self.assertEqual(code, 0, result)
         self.assertEqual(result["status"], "recorded", result)
+        self.assertEqual(self.cli("status")[1]["status"], "bound")
         self.assert_quiet_stop()
 
     def test_linked_worktree_write_is_checked_from_knowledge_scope(self):

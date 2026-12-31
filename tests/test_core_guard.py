@@ -171,6 +171,18 @@ class GuardTests(unittest.TestCase):
         _, result = self.bind(2, spec=self.spec, approval_ref="Actual fixture review entry 123")
         self.assertTrue(result["ready_for_source_edits"])
 
+    def test_reopening_keeps_approval_requirements_without_reusing_authorization(self):
+        reference = "Reviewer approved the original specification"
+        for level in (2, 3):
+            session = f"reopen-{level}"
+            args = dict(session=session, spec=self.spec)
+            self.assertTrue(self.bind(level, approval_ref=reference, **args)[1]["ready_for_source_edits"])
+            self.assertEqual(self.cli("record-handoff", "--status", "completed", session=session)[1]["status"], "recorded")
+            self.spec.write_text(self.spec.read_text() + "Check a new edge case.\n")
+            self.assertEqual(self.bind(level, approval_ref=reference, **args)[0], 2)
+            self.assertFalse(self.bind(level, **args)[1]["ready_for_source_edits"])
+            self.assertTrue(self.bind(level, approval_ref="Reviewer approved the revision", **args)[1]["ready_for_source_edits"])
+
     def test_reject_out_of_scope_spec_and_empty_approval(self):
         other = self.unrelated / "other.md"
         other.write_text(self.spec.read_text(encoding="utf-8"), encoding="utf-8")

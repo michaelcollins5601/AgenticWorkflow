@@ -64,7 +64,7 @@ def output(report: dict, as_json: bool) -> None:
 
 def run(args: argparse.Namespace) -> int:
     from .cli import profile_for
-    from .guard import Sessions, read_state
+    from .guard import Sessions
     from .simplify_tracking import task_changes, mark_checked
 
     if args.storage and args.enable is None:
@@ -119,7 +119,7 @@ def run(args: argparse.Namespace) -> int:
             raise InstallError("--task requires the actual hook-supplied --session-id and --provider.")
         session = Sessions(settings, scope, args.session_id)
         path = session.path(args.provider)
-        state = read_state(path if path.is_file() else session.path("pending"))
+        state = session.active_snapshot(path if path.is_file() else session.path("pending"))
         task_id = state.get("task_id")
         if not task_id:
             raise InstallError("Bind a task to the supplied session and worktree before running --task.")

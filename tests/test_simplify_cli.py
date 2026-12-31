@@ -84,6 +84,21 @@ class SimplifyWorkflowTests(unittest.TestCase):
         self.assertEqual(ledger.read_bytes(), before)
         self.assertFalse((self.root / "state").exists())
 
+    def test_task_scan_rejects_legacy_completed_binding_without_changing_state(self):
+        self.bind()
+        self.change("def main():\n    def _unused():\n        return 7\n    return 3\n")
+        path, = (self.root / "state").glob("*-codex.json")
+        state = json.loads(path.read_text())
+        state["knowledge_handoff"] = {"last_status": "completed"}
+        path.write_text(json.dumps(state))
+        before = self.source.read_bytes(), path.read_bytes()
+        run = subprocess.run([str(CENTRAL / "bin/agentic-workflow"), "simplify", str(self.repo),
+                              "--profile", str(self.profile), "--task", "--session-id", self.sid,
+                              "--provider", "codex"], capture_output=True, text=True)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("Bind a task", run.stderr + run.stdout)
+        self.assertEqual((self.source.read_bytes(), path.read_bytes()), before)
+
     def test_task_auto_cleanup_and_native_handoff_receipt(self):
         self.bind()
         self.change("def main():\n    def _unused():\n        return 7\n    return 3\n")

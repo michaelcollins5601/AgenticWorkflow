@@ -249,7 +249,7 @@ def add_parser(subparsers):
 
 def _run(args):
     from .cli import profile_for
-    from .guard import Sessions, read_state
+    from .guard import Sessions
 
     project, path, _ = profile_for(args.path, args.profile)
     settings = Profile.load(path)
@@ -261,7 +261,7 @@ def _run(args):
         if not args.provider or not args.session_id:
             raise ValueError("--changed requires the bound --provider and --session-id.")
         session = Sessions(settings, scope, args.session_id)
-        data = read_state(session.path(args.provider))
+        data = session.active_snapshot(session.path(args.provider))
         session.load_documents(data, args.provider)
         state = data.get("maintenance")
         if not state:

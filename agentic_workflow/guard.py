@@ -55,6 +55,29 @@ def write_state(path: Path, data: dict[str, Any]) -> None:
             os.unlink(temp)
 
 
+def completed(data: dict[str, Any]) -> bool:
+    """Recognize accepted handoffs, including sessions saved before automatic closure."""
+    handoff = data.get("knowledge_handoff", {})
+    return (bool(data.get("task_id")) and handoff.get("last_status") == "completed"
+            and not any(handoff.get(key) for key in ("requested_status", "significant_pending", "source_before")))
+
+
+def close_task(settings: Profile, data: dict[str, Any]) -> list[str]:
+    """Retire the binding without carrying authorization or task diagnostics into later work."""
+    warnings = []
+    if data.get("coordination"):
+        from agentic_workflow import coordination
+        warnings = coordination.release(settings, data)
+    receipt = {key: data.get(key) for key in ("task_id", "level", "validation_ref", "approval_required",
+                                              "approval_ref", "approved_digest")}
+    receipt["documents"] = data.get("knowledge_handoff", {}).get("last_documents", [])
+    retained = {key: data[key] for key in ("knowledge_stats", "linked_scopes", "knowledge_sync",
+                                         "knowledge_upstream_warned") if key in data}
+    data.clear()
+    data.update(retained, last_completion=receipt)
+    return warnings
+
+
 class Sessions:
     def __init__(self, settings: Profile, scope: Scope, identifier: str) -> None:
         self.settings = settings
@@ -70,6 +93,11 @@ class Sessions:
 
     def path(self, provider: str) -> Path:
         return self.directory / f"{self.key}-{provider}.json"
+
+    def active_snapshot(self, path: Path) -> dict[str, Any]:
+        """Read-only commands must ignore old completions without migrating state on disk."""
+        data = read_state(path)
+        return {} if completed(data) else data
 
     def document_actor(self, provider):
         from agentic_workflow.document_tracking import actor_id
@@ -104,6 +132,8 @@ class Sessions:
             previous = dict(data)
             storage_provider = path.stem.rsplit("-", 1)[-1]
             self.storage_provider = storage_provider
+            if completed(data):
+                close_task(self.settings, data)
             self.load_documents(data, storage_provider)
             yield data
             if any(self.settings.workflow_features.get(feature) for feature in ("maintenance", "recovery")):
@@ -362,7 +392,8 @@ def task_context(settings: Profile, data: dict[str, Any], *, full: bool) -> str:
     parts = [base]
     if settings.knowledge_check == "warn":
         parts.append("Knowledge handoff pilot: update the bound task entry after meaningful changes; "
-                     "for completed work add its completion entry. For significant non-code research, bind with "
+                     "for completed work add its completion entry and record-handoff --status completed. "
+                     "For significant non-code research, bind with "
                      "--knowledge-task. Simple read-only questions need no binding. See the shared skill.")
     if getattr(settings, "simplify", {}).get("mode", "off") != "off":
         parts.append("Simplify: after actual development changes, use the shared simplify skill for a bounded task check. "
@@ -588,6 +619,8 @@ def handle_event(args: argparse.Namespace, payload: dict[str, Any], settings: Pr
                     cleanup_notice = simplify_tracking.reminder(settings, item, data)
                     if cleanup_notice and cleanup_notice not in reminders:
                         reminders.append(cleanup_notice)
+                if completed(data):
+                    reminders.extend(close_task(settings, data))
         # Shared document baselines suppress notices for the same file. Identical
         # text can still describe distinct repository-backed documents.
         counts = Counter(notice for _, notice in scoped_notices)
@@ -614,7 +647,7 @@ def metadata_command(args: argparse.Namespace, settings: Profile, scopes: Scopes
         features = settings.workflow_features
         if args.command == "resume":
             if not features.get("recovery") or not data.get("task_id"):
-                raise ValueError("Resume requires enabled recovery and an existing binding.")
+                raise ValueError("Resume requires recovery and an active task. Bind again to reopen completed work.")
             from agentic_workflow import recovery
             return {"task_id": data["task_id"], "context": recovery.refresh(settings, scope, data, "resume")}
         if args.command == "release":
@@ -633,11 +666,14 @@ def metadata_command(args: argparse.Namespace, settings: Profile, scopes: Scopes
             digest, incomplete = inspect_spec(path) if path else (None, ["No specification bound."])
             previous = dict(data)
             same_task = previous.get("task_id") == args.task_id
-            if same_task and args.approval_ref and args.approval_ref == previous.get("approval_ref") and digest != previous.get("approved_digest"):
+            prior = previous if same_task else previous.get("last_completion", {})
+            if prior.get("task_id") != args.task_id:
+                prior = {}
+            if args.approval_ref and args.approval_ref == prior.get("approval_ref") and digest != prior.get("approved_digest"):
                 raise ValueError("The specification changed after binding the recorded approval. Record fresh approval for its current content.")
             binding = {"task_id": args.task_id, "level": args.level, "spec": str(path) if path else None,
                        "approval_required": args.level == 3 or args.approval_required or bool(args.approval_ref)
-                       or (same_task and previous.get("level") == args.level and previous.get("approval_required", False)),
+                       or (prior.get("level") == args.level and prior.get("approval_required", False)),
                        "approval_ref": args.approval_ref,
                        "approved_digest": digest if args.approval_ref and not incomplete else None}
             handoff_warnings = []
@@ -656,7 +692,8 @@ def metadata_command(args: argparse.Namespace, settings: Profile, scopes: Scopes
                 data.pop("validation_ref", None)
                 data.pop("validated_mutation_count", None)
             data.update(binding)
-            if not same_task:
+            # A reopened task starts from today's records, including changes made while closed.
+            if not same_task and not previous.get("last_completion"):
                 session.load_documents(data, session.storage_provider)
             if settings.knowledge_check == "warn":
                 knowledge_tracking.start(settings, scope, data, significant=args.knowledge_task)
@@ -684,9 +721,15 @@ def metadata_command(args: argparse.Namespace, settings: Profile, scopes: Scopes
                 response["previous_simplify_warning"] = simplify_warning
             return response
         if args.command == "record-handoff":
-            if settings.knowledge_check != "warn" and not any(features.values()):
+            if args.status != "completed" and settings.knowledge_check != "warn" and not any(features.values()):
                 return {"status": "disabled", "knowledge_check": settings.knowledge_check}
-            if not data.get("task_id"):
+            task = data.get("task_id")
+            if not task:
+                receipt = data.get("last_completion")
+                if (receipt and args.status == "completed"
+                        and set(args.document).issubset(receipt["documents"])):
+                    return {"status": "recorded", "task_id": receipt["task_id"],
+                            "scope": str(scope.directory), "problems": []}
                 raise ValueError("Bind the task before recording a knowledge handoff.")
             if any(name not in settings.document_paths for name in args.document):
                 raise ValueError("Additional handoff documents must be canonical names in the profile.")
@@ -698,10 +741,16 @@ def metadata_command(args: argparse.Namespace, settings: Profile, scopes: Scopes
                 from agentic_workflow import recovery
                 recovery.save_checkpoint(settings, scope, data)
             advisory = handoff_notices(settings, scope, data)
-            if not findings and args.status == "completed" and features.get("coordination"):
-                from agentic_workflow import coordination
-                advisory.extend(coordination.release(settings, data))
-            return {"status": "incomplete" if findings else "recorded", "task_id": data["task_id"],
+            if not findings and args.status == "completed":
+                if data.get("mutation_count", 0) > data.get("validated_mutation_count", 0):
+                    advisory.append("Source edits lack recorded validation. Verify the result before delivery.")
+                if settings.simplify.get("mode", "off") != "off":
+                    from agentic_workflow import simplify_tracking
+                    cleanup = simplify_tracking.reminder(settings, scope, data)
+                    if cleanup:
+                        advisory.append(cleanup)
+                advisory.extend(close_task(settings, data))
+            return {"status": "incomplete" if findings else "recorded", "task_id": task,
                     "scope": str(scope.directory), "problems": findings,
                     **({"advisories": advisory} if advisory else {})}
         if args.command == "record-validation":
