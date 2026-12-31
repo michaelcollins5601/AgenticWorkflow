@@ -47,12 +47,16 @@ def offer(provider: str, cwd: Path, registry: Path | None = None) -> str:
             output.write("\n")
     except (FileExistsError, OSError):
         return ""
-    command = shlex.join(["agentic-workflow", "init", str(identity.repository)])
+    preview = shlex.join(["agentic-workflow", "init", str(identity.repository), "--dry-run"])
+    onboarding = shlex.join(["agentic-workflow", "onboard", str(identity.repository), "--provider", provider])
     return (
         "AgenticWorkflow is available for this Git project, which has no local installation. "
         "Offer the user guided setup once, without interrupting their current task. "
-        "If they accept, run " + command + " to begin initialization and project onboarding. "
-        "Do not install or change the repository before they accept."
+        "Do not install or change the repository before they accept. If they accept, review the "
+        "existing project instructions, architecture, and work records; preview with " + preview + ". "
+        "Agree on local, Git, or mixed document storage, provider integration, and project branch "
+        "policy. Run init with those choices explicitly, then use " + onboarding +
+        " to populate the canonical documents from evidence."
     )
 
 

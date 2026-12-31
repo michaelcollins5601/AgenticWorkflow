@@ -84,6 +84,9 @@ class DiscoveryTests(unittest.TestCase):
         context = result["hookSpecificOutput"]["additionalContext"]
         self.assertIn("before they accept", context)
         self.assertIn("agentic-workflow init", context)
+        self.assertIn("--dry-run", context)
+        self.assertIn("local, Git, or mixed", context)
+        self.assertIn("agentic-workflow onboard", context)
         self.assertEqual(hook_response("claude", {"hook_event_name":"SessionStart","cwd":str(self.linked)},self.registry), {})
         self.assertEqual(self.git(self.first, "status", "--porcelain"), before)
         self.assertEqual(self.git(self.second, "status", "--porcelain"), "")
