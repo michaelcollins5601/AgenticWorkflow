@@ -110,6 +110,7 @@ class Profile:
     modes: dict[str, str]
     validation_commands: list[Any] | dict[str, Any]
     authorities: list[Any] | dict[str, Any]
+    knowledge_check: str = "off"
 
     @classmethod
     def load(cls, profile_path: str | Path) -> Profile:
@@ -162,6 +163,9 @@ class Profile:
         modes = data.get("modes", {})
         if not isinstance(modes, dict) or any(key not in MODE_KEYS or value not in ("warn", "enforce") for key, value in modes.items()):
             raise ProfileError("modes must map codex, claude or git to warn or enforce.")
+        knowledge_check = data.get("knowledge_check", "off")
+        if knowledge_check not in ("off", "warn"):
+            raise ProfileError("knowledge_check must be off or warn.")
         validation_commands = data.get("validation_commands", [])
         authorities = data.get("authorities", {})
         if not isinstance(validation_commands, (list, dict)) or not isinstance(authorities, (list, dict)):
@@ -173,7 +177,8 @@ class Profile:
                    suffix_entries(data, "source_extensions", DEFAULT_SOURCE_EXTENSIONS),
                    relative_entries(data, "source_dirs", DEFAULT_SOURCE_DIRS),
                    relative_entries(data, "source_excluded_dirs", DEFAULT_SOURCE_EXCLUDED_DIRS),
-                   task_id_pattern, {key: modes.get(key, "warn") for key in MODE_KEYS}, validation_commands, authorities)
+                   task_id_pattern, {key: modes.get(key, "warn") for key in MODE_KEYS}, validation_commands, authorities,
+                   knowledge_check)
 
     def mode_for(self, provider: str | None) -> str:
         return self.modes.get(provider, "warn")

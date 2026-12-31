@@ -20,6 +20,8 @@ At task start, read this policy and scan `BUGS.md` and `DEVELOPMENT.md`. Check r
 
 Use existing task IDs and check ownership, related work and prior evidence. Register new work with its intended outcome, owner, status, next action and links. Keep one live record per item; link details instead of copying them. Refresh and reconcile records before changing direction or resuming work. Record actual checks, remaining uncertainty and handoffs at completion. Reconcile these documents with relevant changes by every contributor when reviewing or integrating upstream changes. Check the recorded integration revision against current refs, update affected records with source, status and validation, and advance the review checkpoint only for reviewed changes.
 
+When the knowledge-handoff pilot is enabled, record meaningful progress in the bound task entry and completed work under the same ID in COMPLETED.md. Bind significant research or integration with `--knowledge-task`; ordinary read-only questions remain lightweight. Follow the shared skill for advisory findings and optional handoff receipts.
+
 ## Spec-driven development
 
 Use the shared `agentic-workflow` skill to classify work before code changes.
@@ -30,7 +32,7 @@ Use the shared `agentic-workflow` skill to classify work before code changes.
 | 2 | Ordinary multi-step change. Write a spec with Requirements, Plan and Validation. Seek approval for consequential decisions. |
 | 3 | High-impact or sensitive change. Write the same spec and obtain explicit approval from the applicable project authorities before implementation. |
 
-Use the project's approved private or tracked spec location. Bind code work when the local guard is enabled; record actual validation afterwards. Read-only investigation requires no binding. A guard receipt records workflow prerequisites and evidence references; independent review remains necessary where appropriate.
+Use the project's approved private or tracked spec location. Bind code work when the local guard is enabled; record actual validation afterwards. Ordinary read-only investigation requires no binding. Use the knowledge-task routine above for significant research when the pilot is enabled. A guard receipt records workflow prerequisites and evidence references; independent review remains necessary where appropriate.
 
 ## Project-specific boundaries
 

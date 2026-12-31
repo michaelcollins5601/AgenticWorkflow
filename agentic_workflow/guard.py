@@ -342,6 +342,10 @@ def task_context(settings: Profile, data: dict[str, Any], *, full: bool) -> str:
     if not full:
         return base
     parts = [base]
+    if settings.knowledge_check == "warn":
+        parts.append("Knowledge handoff pilot: update the bound task entry after meaningful changes; "
+                     "for completed work add its completion entry. For significant non-code research, bind with "
+                     "--knowledge-task. Simple read-only questions need no binding. See the shared skill.")
     if settings.document_paths:
         parts.append("Project documents (read task-start policy and registries, then relevant context):\n" +
                      "\n".join(f"- {name}: {path}" for name, path in settings.document_paths.items())[:6000])
@@ -374,6 +378,8 @@ def handle_event(args: argparse.Namespace, payload: dict[str, Any], settings: Pr
     cwd = absolute(args.cwd)
     scope = scopes.find(cwd)
     provider = args.provider
+    if settings.knowledge_check == "warn":
+        from agentic_workflow import knowledge_tracking
     if args.event in {"PreToolUse", "PostToolUse"}:
         paths, opaque = action_targets(payload, cwd)
         target_paths: dict[Scope, set[Path]] = {}
@@ -383,6 +389,9 @@ def handle_event(args: argparse.Namespace, payload: dict[str, Any], settings: Pr
                 target_paths.setdefault(found, set()).add(path)
         targets = set(target_paths)
         if args.event == "PostToolUse":
+            if settings.knowledge_check == "warn" and scope and knowledge_tracking.sync_command(payload):
+                with Sessions(settings, scope, args.session_id).state(provider, event=True) as data:
+                    data["knowledge_sync"] = True
             for target, edited in target_paths.items():
                 relative = sorted(str(path.relative_to(target.directory)) for path in edited)
                 if git(target.directory, "diff", "--check", "--", *relative) is None:
@@ -397,6 +406,8 @@ def handle_event(args: argparse.Namespace, payload: dict[str, Any], settings: Pr
             return result("block", "Workflow SDD: " + " ".join(problems))
         for target in targets:
             with Sessions(settings, target, args.session_id).state(provider, event=True) as data:
+                if settings.knowledge_check == "warn":
+                    knowledge_tracking.watch(settings, target, data, target_paths[target])
                 data["mutation_count"] = data.get("mutation_count", 0) + 1
         if scope and any(target != scope for target in targets):
             with Sessions(settings, scope, args.session_id).state(provider, event=True) as data:
@@ -429,16 +440,26 @@ def handle_event(args: argparse.Namespace, payload: dict[str, Any], settings: Pr
             return result(context=task_context(settings, data, full=False))
         linked = data.get("linked_scopes", [])
     if args.event == "Stop":
-        changed = False
+        validation_pending = False
+        reminders = []
         linked_targets = [scopes.find(absolute(path)) for path in linked]
         for item in {scope, *(target for target in linked_targets if target)}:
             with Sessions(settings, item, args.session_id).state(provider, event=True) as data:
                 count = data.get("mutation_count", 0)
                 if count > 0 and data.get("validated_mutation_count", -1) < count and data.get("reminded_mutation_count", -1) < count:
                     data["reminded_mutation_count"] = count
-                    changed = True
-        if changed:
-            return result("warn", "Workflow SDD: source edits were attempted since the last recorded validation. Run applicable checks, record evidence and update the relevant register before handoff. This reminder does not prevent stopping.")
+                    validation_pending = True
+                if settings.knowledge_check == "warn":
+                    findings, fresh = knowledge_tracking.check(settings, item, data)
+                    if fresh:
+                        reminders.append(f"Knowledge handoff for {data['task_id']}: " + " ".join(findings))
+                    incoming = knowledge_tracking.upstream(settings, item, data)
+                    if incoming and incoming not in reminders:
+                        reminders.append(incoming)
+        if validation_pending:
+            reminders.insert(0, "Source edits were attempted since the last recorded validation. Run applicable checks, record evidence and update the relevant register before handoff.")
+        if reminders:
+            return result("warn", "Workflow SDD: " + " ".join(reminders) + " This reminder does not prevent stopping.")
     return result()
 
 
@@ -447,6 +468,8 @@ def metadata_command(args: argparse.Namespace, settings: Profile, scopes: Scopes
     scope = scopes.find(cwd)
     if scope is None:
         raise ValueError("Bind and validation commands require the configured knowledge root or a registered project worktree.")
+    if settings.knowledge_check == "warn":
+        from agentic_workflow import knowledge_tracking
     with Sessions(settings, scope, args.session_id).state(args.provider) as data:
         if args.command == "bind":
             if len(args.task_id) > 128 or not settings.task_id_pattern.fullmatch(args.task_id):
@@ -467,15 +490,37 @@ def metadata_command(args: argparse.Namespace, settings: Profile, scopes: Scopes
                        or (same_task and previous.get("level") == args.level and previous.get("approval_required", False)),
                        "approval_ref": args.approval_ref,
                        "approved_digest": digest if args.approval_ref and not incomplete else None}
+            handoff_warnings = []
             if not same_task:
+                if settings.knowledge_check == "warn" and previous.get("task_id"):
+                    handoff_warnings, _ = knowledge_tracking.check(settings, scope, data)
+                stats = data.get("knowledge_stats")
                 data.clear()
+                if stats and settings.knowledge_check == "warn":
+                    data["knowledge_stats"] = stats
             elif any(previous.get(key) != binding[key] for key in ("level", "spec", "approved_digest")):
                 data.pop("validation_ref", None)
                 data.pop("validated_mutation_count", None)
             data.update(binding)
+            if settings.knowledge_check == "warn":
+                knowledge_tracking.start(settings, scope, data, significant=args.knowledge_task)
             _, problems = validate_binding(data, scope, scopes)
-            return {"status": "bound", "scope": str(scope.directory), "task_id": args.task_id,
-                    "level": args.level, "ready_for_source_edits": not problems, "problems": problems}
+            response = {"status": "bound", "scope": str(scope.directory), "task_id": args.task_id,
+                        "level": args.level, "ready_for_source_edits": not problems, "problems": problems}
+            if handoff_warnings:
+                response["previous_handoff_warnings"] = handoff_warnings
+            return response
+        if args.command == "record-handoff":
+            if settings.knowledge_check != "warn":
+                return {"status": "disabled", "knowledge_check": settings.knowledge_check}
+            if not data.get("task_id"):
+                raise ValueError("Bind the task before recording a knowledge handoff.")
+            if any(name not in settings.document_paths for name in args.document):
+                raise ValueError("Additional handoff documents must be canonical names in the profile.")
+            findings, _ = knowledge_tracking.check(settings, scope, data, status=args.status,
+                                                  required_documents=args.document)
+            return {"status": "incomplete" if findings else "recorded", "task_id": data["task_id"],
+                    "scope": str(scope.directory), "problems": findings}
         if args.command == "record-validation":
             if not data.get("task_id"):
                 raise ValueError("Bind the task before recording validation.")
@@ -487,14 +532,15 @@ def metadata_command(args: argparse.Namespace, settings: Profile, scopes: Scopes
         _, problems = validate_binding(data, scope, scopes)
         return {"status": "bound" if data.get("task_id") else "unbound", "task_id": data.get("task_id"),
                 "level": data.get("level"), "scope": str(scope.directory), "ready_for_source_edits": not problems,
-                "problems": problems, "validation_ref": data.get("validation_ref"), "mode": settings.mode_for(args.provider)}
+                "problems": problems, "validation_ref": data.get("validation_ref"), "mode": settings.mode_for(args.provider),
+                "knowledge_check": settings.knowledge_check, "knowledge_stats": data.get("knowledge_stats", {})}
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", required=True, help="Absolute project profile JSON path")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("bind", "status", "record-validation", "event"):
+    for name in ("bind", "status", "record-validation", "record-handoff", "event"):
         subparser = commands.add_parser(name)
         subparser.add_argument("--session-id", required=True)
         subparser.add_argument("--cwd", required=True)
@@ -505,6 +551,10 @@ def main() -> int:
             subparser.add_argument("--spec")
             subparser.add_argument("--approval-required", action="store_true")
             subparser.add_argument("--approval-ref")
+            subparser.add_argument("--knowledge-task", action="store_true", help="Track meaningful non-code research or integration work.")
+        elif name == "record-handoff":
+            subparser.add_argument("--status", choices=("progress", "blocked", "completed"), required=True)
+            subparser.add_argument("--document", action="append", default=[], help="Additional affected canonical document name.")
         elif name == "record-validation":
             subparser.add_argument("--evidence", required=True)
         elif name == "event":

@@ -121,7 +121,7 @@ def doctor(args: argparse.Namespace) -> int:
     from .profile import Profile, ProfileError
     project, profile_path, data = profile_for(args.path, args.profile)
     try:
-        Profile.load(profile_path)
+        profile = Profile.load(profile_path)
     except ProfileError as error:
         raise InstallError(f"Invalid workflow profile: {error}") from error
     print(f"Project: {data['display_name']}\nProfile: {profile_path}\nRepository: {project.repository}")
@@ -140,6 +140,7 @@ def doctor(args: argparse.Namespace) -> int:
         warnings.append(f"Missing state directory {state}")
     modes = data.get("modes", {})
     print("Modes: " + ", ".join(f"{key}={modes.get(key, 'warn')}" for key in ("codex", "claude", "git")))
+    print(f"Knowledge check: {profile.knowledge_check}")
     for worktree in project.worktrees:
         bridge = worktree / "AGENTS.md"
         if not bridge.is_file():

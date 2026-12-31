@@ -40,6 +40,14 @@ Use stable existing task IDs. Capture significant progress, failed approaches, d
 
 Record the last reviewed integration ref, commit and date in DEVELOPMENT.md. At task start compare it with the latest known central ref. After a fetch, merge or upstream review, inspect relevant new commits, PRs and decisions, including teammates’ changes. Reconcile affected working documents with source links, ownership, actual status and unresolved validation. Distinguish branch work, merge, release and approval. Advance the checkpoint only across changes reviewed; flag any unreviewed range. This is a contextual review performed by the agent, so a simple task can remain lightweight.
 
+## Knowledge handoff pilot
+
+The optional `knowledge_check` profile setting starts in `off` mode. Enable `warn` for a project pilot. The guard snapshots hashes of working-document content when a task is bound and checks the registered task at handoff. An ordinary read-only question requires no binding or handoff record.
+
+After recognized source changes, update the task's entry in BUGS.md or DEVELOPMENT.md with the outcome, checks and next action. For completed work, also record the same task ID in COMPLETED.md. Record durable findings while work is in progress, and use `--knowledge-task` when binding significant research or integration work even if no source edits are expected. An optional `record-handoff` command records progress, blockage or completion and identifies additional affected documents, such as INSIGHTS.md or DECISIONS.md. See the [shared skill](../skills/agentic-workflow/SKILL.md) for commands.
+
+The pilot checks relevant changed entries and reports stale integration checkpoints when the known upstream ref advances. It uses the refs already available locally. Each detected outstanding change receives an advisory, with no repeated interruption for the same change and no knowledge-based blocking. Local session state counts accepted checks and distinct advisories for pilot evaluation; `guard.py status` reports those counts without exposing document contents. Hashes establish that content changed, while assessing its quality, evidence and relevance remains the agent's responsibility. Updates by another contributor to the same task can satisfy a content check, and opaque or unsupported edit tools have limited coverage.
+
 ## Three levels of development
 
 | Level | Example | Evidence before code work |

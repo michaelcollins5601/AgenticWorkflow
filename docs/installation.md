@@ -105,6 +105,14 @@ Use the exact profile path reported by `doctor`. New profiles store per-provider
 
 The fragment belongs inside the existing project profile. Review an actual session, including startup, binding before a code edit and recording completed validation, for each enabled provider. Advance an individually verified integration to `enforce` only with the project owner's agreement. Keep other providers in warning mode until verified. Use the actual project branch policy, document paths and spec roots; record confirmed `authorities` and `validation_commands` in the profile where relevant.
 
+To opt into the independent knowledge-handoff pilot, add this field to the existing profile and confirm it with `doctor`.
+
+```json
+"knowledge_check": "warn"
+```
+
+`off` is the default, including for existing profiles without the field. `warn` provides non-blocking advisories independently of the provider and Git modes. Knowledge enforcement is deferred until pilot behavior has been reviewed. See the [handoff workflow](workflow.md#knowledge-handoff-pilot) and shared skill for the lightweight task and handoff routine.
+
 The profile uses schema version 1 and explicit absolute paths for the repository, knowledge root, document paths, spec roots and private state. Set `pr_base` and `protected_branches` to the agreed branch policy. Configure `private_directories`, `private_names` and `raw_advisory_suffixes` for the project's private-material rules. Use `task_id_pattern` to accommodate the approved task ID format. Keep the actual profile private.
 
 The Git pre-commit check examines staged added, modified, copied, renamed and type-changed files for configured private paths, common credential patterns and machine-local workflow references. Raw file-extension advisories remain warnings. The pre-push check handles protected remote branch updates and deletions. Enforcement checks these supported cases; remote branch policy and broader content review remain important. Opaque tool commands, arbitrary private content, unsupported events and previously pushed material can escape local checks.

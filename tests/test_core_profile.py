@@ -29,6 +29,7 @@ class ProfileTests(unittest.TestCase):
         profile = self.load()
         self.assertEqual(profile.state_key_version, 2)
         self.assertEqual(profile.modes, {"codex": "warn", "claude": "warn", "git": "warn"})
+        self.assertEqual(profile.knowledge_check, "off")
         self.assertFalse(profile.protected_branches)
         self.assertIsNone(profile.pr_base)
         self.assertFalse(profile.source_dirs)
@@ -57,6 +58,8 @@ class ProfileTests(unittest.TestCase):
             {"modes": {"other": "enforce"}}, {"private_names": ["nested/path"]},
             {"private_directories": ["../outside"]}, {"protected_branches": ["bad branch"]},
             {"task_id_pattern": "[unterminated"}, {"raw_advisory_suffixes": ["no-dot"]},
+            {"knowledge_check": "enforce"}, {"knowledge_check": True}, {"knowledge_check": None},
+            {"knowledge_check": ["warn"]},
         ]
         for values in invalid:
             with self.subTest(values=values):
@@ -66,6 +69,12 @@ class ProfileTests(unittest.TestCase):
             Profile.load("relative-profile.json")
         with self.assertRaises(ProfileError):
             Profile.load(self.root / "does-not-exist.json")
+
+    def test_knowledge_check_can_be_enabled_independently(self):
+        profile = self.load(knowledge_check="warn", modes={"codex": "enforce", "claude": "warn"})
+        self.assertEqual(profile.knowledge_check, "warn")
+        self.assertEqual(profile.mode_for("codex"), "enforce")
+        self.assertEqual(profile.mode_for("claude"), "warn")
 
 
 if __name__ == "__main__":

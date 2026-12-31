@@ -28,7 +28,7 @@ Choose one level before code edits.
 
 Use [the central spec template](../../templates/SPEC-TEMPLATE.md), placing it under a configured spec root. Keep private evidence local. A spec can use the existing shared Git documentation workflow when the project permits it. Keep validation results in the separate `## Validation results` section.
 
-Reuse relevant available skills and the project's own build, test, review and validation practices. For a read-only investigation, record useful findings without binding code work.
+Reuse relevant available skills and the project's own build, test, review and validation practices. Ordinary read-only questions need no binding. For significant research or integration work, bind the existing task with `--knowledge-task` when the knowledge pilot is enabled and record useful findings in its canonical entry.
 
 ## Provider guard
 
@@ -53,3 +53,17 @@ python3 "$WORKFLOW_ROOT/agentic_workflow/guard.py" --profile "$PROFILE" record-v
 ```
 
 Record actual commands, results, revision, environment, skipped checks and uncertainty in the task/spec. A receipt records an evidence reference; independent review or scientific acceptance still depends on applicable results and authority. On completion update the original record and COMPLETED.md, preserving unresolved questions. Keep policy in AGENTS.md, decisions in DECISIONS.md, durable insights in INSIGHTS.md and live progress in the task record.
+
+## Knowledge handoff
+
+When `knowledge_check` is `warn`, the guard compares the bound task's working-document content at handoff. Record a meaningful update in its BUGS.md or DEVELOPMENT.md entry after recognized source edits and during significant bound research or integration work. On completion, update that entry and the matching task ID in COMPLETED.md. Update other documents only as warranted by the work.
+
+For significant work without expected source edits, add `--knowledge-task` to the binding command above. Optionally record a handoff explicitly, using the actual status and any additional affected document:
+
+```sh
+python3 "$WORKFLOW_ROOT/agentic_workflow/guard.py" --profile "$PROFILE" record-handoff \
+  --session-id "$SESSION_ID" --cwd "$WORKTREE" --provider codex \
+  --status progress --document INSIGHTS.md
+```
+
+Use `progress`, `blocked` or `completed` to describe the actual state. Repeat `--document` for relevant additional documents, or omit it when only the task's usual records need an update. The pilot is advisory, including when provider code enforcement is enabled. Review any reported missing content or stale integration checkpoint and update it truthfully. See [knowledge handoff coverage](../../docs/workflow.md#knowledge-handoff-pilot).
