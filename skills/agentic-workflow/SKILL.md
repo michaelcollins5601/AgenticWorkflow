@@ -18,7 +18,7 @@ Use the central [workflow guide](../../docs/workflow.md) for detailed onboarding
 
 ## Start and continue a development task
 
-Read the canonical AGENTS.md and scan BUGS.md and DEVELOPMENT.md. Load relevant entries from MISSION, ROADMAP, COMPLETED, INSIGHTS, DECISIONS and ARCHITECTURE. Reuse an existing task ID and confirm ownership, branch and worktree. Match the profile's task ID convention; if legacy IDs need another pattern, reconcile it with the owner before adjusting the project profile. Register the outcome, next action and known evidence in the appropriate canonical record.
+Read the canonical AGENTS.md and scan BUGS.md and DEVELOPMENT.md. Load relevant entries from MISSION, ROADMAP, COMPLETED, INSIGHTS, DECISIONS and ARCHITECTURE. Reuse an existing task ID and confirm ownership, branch and worktree. Match the profile's task ID convention; if legacy IDs need another pattern, reconcile it with the owner before adjusting the project profile. Register the outcome, next action and known evidence in the appropriate canonical record. Compare the recorded integration revision with the latest known central ref; after fetch or integration review relevant incoming commits and PRs from all contributors and reconcile affected documents. Record sources, actual status and gaps, and advance the review checkpoint only across reviewed changes.
 
 Choose one level before code edits.
 

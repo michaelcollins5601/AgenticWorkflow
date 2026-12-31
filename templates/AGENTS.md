@@ -18,7 +18,7 @@ At task start, read this policy and scan `BUGS.md` and `DEVELOPMENT.md`. Check r
 | DECISIONS.md | Recorded decisions, ownership and approval |
 | ARCHITECTURE.md | System map and technical references |
 
-Use existing task IDs and check ownership, related work and prior evidence. Register new work with its intended outcome, owner, status, next action and links. Keep one live record per item; link details instead of copying them. Refresh and reconcile records before changing direction or resuming work. Record actual checks, remaining uncertainty and handoffs at completion.
+Use existing task IDs and check ownership, related work and prior evidence. Register new work with its intended outcome, owner, status, next action and links. Keep one live record per item; link details instead of copying them. Refresh and reconcile records before changing direction or resuming work. Record actual checks, remaining uncertainty and handoffs at completion. Reconcile these documents with relevant changes by every contributor when reviewing or integrating upstream changes. Check the recorded integration revision against current refs, update affected records with source, status and validation, and advance the review checkpoint only for reviewed changes.
 
 ## Spec-driven development
 

@@ -36,6 +36,10 @@ Read the relevant entries in these six as appropriate:
 
 Use stable existing task IDs. Capture significant progress, failed approaches, dependencies and next steps in the relevant record; link specifications and detailed reports. Refresh the record after resuming work. At handoff, record what changed, what was verified and what remains.
 
+## Keep knowledge current across contributors
+
+Record the last reviewed integration ref, commit and date in DEVELOPMENT.md. At task start compare it with the latest known central ref. After a fetch, merge or upstream review, inspect relevant new commits, PRs and decisions, including teammates’ changes. Reconcile affected working documents with source links, ownership, actual status and unresolved validation. Distinguish branch work, merge, release and approval. Advance the checkpoint only across changes reviewed; flag any unreviewed range. This is a contextual review performed by the agent, so a simple task can remain lightweight.
+
 ## Three levels of development
 
 | Level | Example | Evidence before code work |

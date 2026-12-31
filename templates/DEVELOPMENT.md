@@ -2,6 +2,8 @@
 
 Assign clear ownership and keep current status, dependencies and next actions here. Link the canonical issue when a change addresses one. A branch or worktree is evidence of existing activity; confirm its intent and ownership before continuing it.
 
+Integration review checkpoint: [Central ref, reviewed revision, date and any unreviewed changes].
+
 No active work recorded yet.
 
 <!-- Entry format:
