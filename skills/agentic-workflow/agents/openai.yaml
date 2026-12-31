@@ -1,0 +1,4 @@
+interface:
+  display_name: "Agentic Workflow"
+  short_description: "Onboard projects and guide spec-driven work"
+  default_prompt: "Use $agentic-workflow to onboard this project or prepare its next development task."

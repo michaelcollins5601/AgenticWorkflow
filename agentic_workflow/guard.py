@@ -1,0 +1,535 @@
+#!/usr/bin/env python3
+"""Local Workflow task/spec guard. Hooks only inspect metadata and never execute tool input."""
+
+from __future__ import annotations
+
+import argparse
+from contextlib import contextmanager
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import sys
+import tempfile
+from typing import Any
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from agentic_workflow.profile import Profile, Scope, Scopes, PROVIDERS, absolute, git, inside
+
+
+EVENTS = ("SessionStart", "SubagentStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "PreCompact")
+READ_COMMANDS = {"cat", "head", "tail", "ls", "pwd", "rg", "grep", "find", "wc", "stat", "file", "diff", "cmp", "which", "type", "realpath", "printf", "echo", "true", "git"}
+READ_GIT = {"status", "diff", "log", "show", "rev-parse", "ls-files", "ls-tree", "branch", "worktree", "remote"}
+
+
+def session_id(value: str) -> str:
+    if not value or len(value) > 240 or any(ord(char) < 32 for char in value):
+        raise ValueError("A valid provider session ID is required.")
+    return value
+
+
+def read_state(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(data, dict):
+        raise ValueError("Session state is invalid.")
+    return data
+
+
+def write_state(path: Path, data: dict[str, Any]) -> None:
+    fd, temp = tempfile.mkstemp(prefix="session-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as output:
+            json.dump(data, output, indent=2)
+            output.write("\n")
+        os.replace(temp, path)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+
+
+class Sessions:
+    def __init__(self, settings: Profile, scope: Scope, identifier: str) -> None:
+        self.directory = settings.state_dir
+        self.scope = scope
+        self.identifier = session_id(identifier)
+        if settings.state_key_version == 1:
+            # Explicit migration of a previous dedicated private session store.
+            identity = f"{scope.directory}\0{identifier}"
+        else:
+            identity = f"{settings.project_id}\0{settings.repo}\0{settings.root}\0{scope.directory}\0{identifier}"
+        self.key = hashlib.sha256(identity.encode()).hexdigest()
+
+    def path(self, provider: str) -> Path:
+        return self.directory / f"{self.key}-{provider}.json"
+
+    @contextmanager
+    def state(self, provider: str | None, *, event: bool = False):
+        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with (self.directory / ".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            neutral = self.path("pending")
+            if event:
+                assert provider is not None
+                path = self.path(provider)
+                if not path.exists() and neutral.exists():
+                    os.replace(neutral, path)
+            elif provider:
+                path = self.path(provider)
+                if not path.exists() and neutral.exists():
+                    os.replace(neutral, path)
+            else:
+                existing = [self.path(name) for name in PROVIDERS if self.path(name).exists()]
+                if len(existing) > 1:
+                    raise ValueError("More than one provider uses this session ID. Pass --provider.")
+                path = existing[0] if existing else neutral
+            data = read_state(path)
+            previous = dict(data)
+            yield data
+            if data != previous:
+                write_state(path, data)
+
+
+def inspect_spec(path: Path) -> tuple[str | None, list[str]]:
+    if path.suffix.lower() != ".md" or not path.is_file():
+        return None, ["A Markdown specification is required."]
+    try:
+        if path.stat().st_size > 1024 * 1024:
+            return None, ["The specification exceeds the 1 MiB inspection limit."]
+        content = path.read_bytes()
+        text = content.decode("utf-8")
+    except (OSError, UnicodeError):
+        return None, ["The specification could not be read as UTF-8 Markdown."]
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    required = {"requirements", "plan", "validation"}
+    sections: list[tuple[str, list[str]]] = []
+    current: list[str] | None = None
+    fence: str | None = None
+    for line in text.splitlines():
+        marker = re.match(r"^\s*(`{3,}|~{3,})(.*)$", line)
+        if marker:
+            if fence is None:
+                fence = marker.group(1)
+            elif marker.group(1)[0] == fence[0] and len(marker.group(1)) >= len(fence) and not marker.group(2).strip():
+                fence = None
+            if current is not None:
+                current.append(line)
+            continue
+        heading = re.match(r"^(#{1,2})\s+(.+?)\s*#*\s*$", line) if fence is None else None
+        if heading:
+            name = heading.group(2).strip().casefold()
+            current = [line] if heading.group(1) == "##" and name in required else None
+            if current is not None:
+                sections.append((name, current))
+        elif current is not None:
+            current.append(line)
+    missing = []
+    for name in ("Requirements", "Plan", "Validation"):
+        matching = [lines for key, lines in sections if key == name.casefold()]
+        if len(matching) > 1:
+            missing.append(f"Duplicate ## {name} sections.")
+        elif not matching or not any(any(character.isalnum() for character in line)
+                                     for line in matching[0][1:] if not re.match(r"^\s*(`{3,}|~{3,})", line)):
+            missing.append(f"Missing or empty ## {name} section.")
+    # Scope approval to the three prerequisite sections. Blank separators between headings
+    # are not part of the approved content; other lines, including fenced code, are exact.
+    chunks = []
+    for _, lines in sections:
+        while len(lines) > 1 and not lines[-1].strip():
+            lines.pop()
+        chunks.append("\n".join(lines))
+    digest = hashlib.sha256("\0".join(chunks).encode("utf-8")).hexdigest()
+    return digest, missing
+
+
+def spec_path(value: str, cwd: Path, scope: Scope, scopes: Scopes) -> Path:
+    path = Path(value).expanduser()
+    path = (cwd / path if not path.is_absolute() else path).resolve()
+    profile = scopes.settings
+    found = scopes.find(path)
+    allowed = path in profile.document_paths.values()
+    for root in profile.spec_roots:
+        if inside(root, profile.repo):
+            if scope.repository:
+                mapped = (scope.directory / root.relative_to(profile.repo)).resolve()
+                if inside(mapped, scope.directory) and inside(path, mapped):
+                    allowed = True
+        elif inside(root, profile.root) and inside(path, root):
+            allowed = True
+    if found is None or not allowed or path.suffix.lower() != ".md":
+        raise ValueError("Specification must be Markdown in a configured specification root or canonical document path.")
+    # A registered but different worktree is not an implicit source of specifications.
+    if found.repository and found != scope and path not in profile.document_paths.values():
+        raise ValueError("Specification belongs to a different worktree.")
+    return path
+
+
+def validate_binding(data: dict[str, Any], scope: Scope, scopes: Scopes) -> tuple[str | None, list[str]]:
+    task = data.get("task_id")
+    if not isinstance(task, str) or len(task) > 128 or not scopes.settings.task_id_pattern.fullmatch(task):
+        return None, ["No task is bound to this session and worktree. Bind a task ID and level first."]
+    level = data.get("level")
+    if level == 1:
+        return None, []
+    if level not in (2, 3):
+        return None, ["The bound task has no valid SDD level."]
+    if not data.get("spec"):
+        return None, ["Bind a Markdown specification before editing source."]
+    try:
+        path = spec_path(data["spec"], scope.directory, scope, scopes)
+    except ValueError as error:
+        return None, [str(error)]
+    digest, problems = inspect_spec(path)
+    if level == 3 or data.get("approval_required"):
+        if not data.get("approval_ref") or not digest or data.get("approved_digest") != digest:
+            problems.append("Current specification requires recorded approval. Bind its documented approval reference after approval.")
+    return digest, problems
+
+
+def source_target(path: Path, scope: Scope, profile: Profile) -> bool:
+    if not scope.repository or not inside(path, scope.directory) or path == scope.directory:
+        return False
+    relative = path.relative_to(scope.directory)
+    if path in profile.document_paths.values():
+        return False
+    if path.suffix.lower() == ".md" and any(inside(root, profile.repo) and inside(path, scope.directory / root.relative_to(profile.repo))
+                                             for root in profile.spec_roots):
+        return False
+    if relative.parts[0] == ".git" or any(inside(relative, Path(directory)) for directory in profile.source_excluded_dirs):
+        return False
+    candidate = path.suffix.lower() in profile.source_extensions or path.name in {"Dockerfile", "Makefile", "Jenkinsfile"}
+    if not candidate:
+        return False
+    if not profile.source_dirs or len(relative.parts) == 1 or any(inside(relative, Path(directory)) for directory in profile.source_dirs):
+        return True
+    return git(scope.directory, "ls-files", "--error-unmatch", "--", str(relative)) is not None
+
+
+def plain_path(value: Any, cwd: Path) -> Path | None:
+    if not isinstance(value, str) or not value or any(ch in value for ch in "$`\n\r*?{}[]") or value.startswith("-"):
+        return None
+    path = Path(value).expanduser()
+    return (cwd / path if not path.is_absolute() else path).resolve()
+
+
+def patch_targets(text: str, cwd: Path) -> list[Path]:
+    paths = []
+    for line in text.splitlines():
+        match = re.match(r"^\*\*\* (?:Add File|Update File|Delete File|Move to):\s*(.+?)\s*$", line)
+        if match:
+            path = plain_path(match.group(1), cwd)
+            if path:
+                paths.append(path)
+    return paths
+
+
+def shell_word(token: str) -> str:
+    try:
+        words = shlex.split(token)
+    except ValueError:
+        return ""
+    return words[0] if len(words) == 1 else ""
+
+
+def shell_targets(command: str, cwd: Path) -> tuple[list[Path], bool]:
+    """Recognize literal shell write destinations without executing commands."""
+    paths: list[Path] = []
+    try:
+        lexer = shlex.shlex(command.splitlines()[0] if command else "", posix=False, punctuation_chars="|&;><")
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        tokens = list(lexer)
+    except ValueError:
+        return paths, True
+    opaque = "\n" in command
+    chunks: list[list[str]] = [[]]
+    for token in tokens:
+        if token in {";", "&&", "||", "|", "&"}:
+            chunks.append([])
+        else:
+            chunks[-1].append(token)
+    for chunk in chunks:
+        if not chunk:
+            continue
+        name = Path(shell_word(chunk[0])).name
+        if name == "cd" and len(chunk) == 2:
+            destination = plain_path(shell_word(chunk[1]), cwd)
+            if destination:
+                cwd = destination
+            else:
+                opaque = True
+            continue
+        for index, token in enumerate(chunk):
+            if token in {">", ">>"} and index + 1 < len(chunk):
+                path = plain_path(shell_word(chunk[index + 1]), cwd)
+                if path:
+                    paths.append(path)
+                else:
+                    opaque = True
+        if name == "tee":
+            for token in chunk[1:]:
+                path = plain_path(shell_word(token), cwd)
+                if path:
+                    paths.append(path)
+        elif name == "sed" and any(token == "-i" or token.startswith("-i.") for token in chunk[1:]):
+            for token in chunk[2:]:
+                path = plain_path(shell_word(token), cwd)
+                if path and path.exists():
+                    paths.append(path)
+            opaque = True
+        elif name == "apply_patch":
+            patch_paths = patch_targets(command, cwd)
+            paths.extend(patch_paths)
+            if patch_paths:
+                opaque = False
+        elif name == "git":
+            args = chunk[1:]
+            if len(args) >= 2 and args[0] == "-C":
+                args = args[2:]
+            if not args or args[0] not in READ_GIT:
+                opaque = True
+            elif args[0] == "worktree" and args[1:] and args[1] != "list":
+                opaque = True
+            elif args[0] == "branch" and any(arg in {"-d", "-D", "-m", "-M", "-f", "--delete", "--move"} for arg in args[1:]):
+                opaque = True
+        elif name not in READ_COMMANDS:
+            opaque = True
+        if any(char in command for char in ("$(", "`")) or (name == "find" and any(flag in chunk for flag in ("-exec", "-execdir", "-delete"))):
+            opaque = True
+    return paths, opaque
+
+
+def action_targets(payload: dict[str, Any], cwd: Path) -> tuple[list[Path], bool]:
+    tool = str(payload.get("tool_name", "")).casefold().split(".")[-1]
+    tool = tool.split("__")[-1]
+    arguments = payload.get("tool_input", {})
+    if isinstance(arguments, str):
+        return patch_targets(arguments, cwd), tool in {"exec", "bash", "exec_command", "shell"}
+    if not isinstance(arguments, dict):
+        return [], False
+    workdir = arguments.get("workdir") or arguments.get("cwd")
+    if workdir:
+        cwd = plain_path(workdir, cwd) or cwd
+    if tool in {"write", "edit", "multiedit", "notebookedit", "write_file", "edit_file", "create_file"}:
+        paths = [plain_path(arguments.get(key), cwd) for key in ("file_path", "path", "target_file", "notebook_path")]
+        return [path for path in paths if path], not any(paths)
+    if tool in {"apply_patch", "patch"}:
+        patch = next((arguments[key] for key in ("patch", "input", "command") if isinstance(arguments.get(key), str)), "")
+        paths = patch_targets(patch, cwd)
+        return paths, not paths
+    if tool in {"bash", "exec_command", "shell", "run_command", "terminal"}:
+        command = arguments.get("command") or arguments.get("cmd")
+        return shell_targets(command, cwd) if isinstance(command, str) else ([], True)
+    if tool in {"exec", "js", "python", "node_repl"}:
+        return [], True
+    return [], False
+
+
+def result(decision: str = "allow", message: str = "", context: str = "") -> dict[str, str]:
+    return {"decision": decision, "message": message, "context": context}
+
+
+def task_context(settings: Profile, data: dict[str, Any], *, full: bool) -> str:
+    state = (f"Bound task: {data['task_id']} (SDD level {data['level']})." if data.get("task_id")
+             else "No SDD task is bound to this provider session and worktree. Bind the actual selected code worktree before editing source.")
+    base = f"{settings.display_name} knowledge root: {settings.root}. {state}"
+    if not full:
+        return base
+    parts = [base]
+    if settings.document_paths:
+        parts.append("Project documents (read task-start policy and registries, then relevant context):\n" +
+                     "\n".join(f"- {name}: {path}" for name, path in settings.document_paths.items())[:6000])
+    if settings.authorities:
+        parts.append("Configured decision authorities: " + json.dumps(settings.authorities, ensure_ascii=False)[:2000])
+    if settings.validation_commands:
+        parts.append("Configured validation commands (run applicable checks): " + json.dumps(settings.validation_commands, ensure_ascii=False)[:2000])
+    policy_path = settings.document_paths.get("AGENTS.md")
+    if policy_path:
+        try:
+            with policy_path.open(encoding="utf-8") as policy:
+                parts.append(policy.read(12000))
+        except (OSError, UnicodeError):
+            parts.append("AGENTS.md unavailable; check the profile document path.")
+    for filename in ("BUGS.md", "DEVELOPMENT.md"):
+        path = settings.document_paths.get(filename)
+        if not path:
+            continue
+        try:
+            with path.open(encoding="utf-8") as document:
+                text = document.read(128 * 1024)
+            headings = re.findall(r"^#{2,3}\s+(.+)$", text, re.M)
+            parts.append(f"{filename} headings (read relevant full records before acting): " + "; ".join(headings)[:2800])
+        except (OSError, UnicodeError):
+            parts.append(f"{filename} unavailable; check the profile document path.")
+    return "\n\n".join(parts)
+
+
+def handle_event(args: argparse.Namespace, payload: dict[str, Any], settings: Profile, scopes: Scopes) -> dict[str, str]:
+    cwd = absolute(args.cwd)
+    scope = scopes.find(cwd)
+    provider = args.provider
+    if args.event in {"PreToolUse", "PostToolUse"}:
+        paths, opaque = action_targets(payload, cwd)
+        target_paths: dict[Scope, set[Path]] = {}
+        for path in paths:
+            found = scopes.find(path)
+            if found and source_target(path, found, settings):
+                target_paths.setdefault(found, set()).add(path)
+        targets = set(target_paths)
+        if args.event == "PostToolUse":
+            for target, edited in target_paths.items():
+                relative = sorted(str(path.relative_to(target.directory)) for path in edited)
+                if git(target.directory, "diff", "--check", "--", *relative) is None:
+                    return result("warn", "Workflow SDD: a targeted git diff --check reported an issue or was unavailable. Inspect the edited source paths before continuing.")
+            return result()
+        problems = []
+        for target in sorted(targets, key=lambda item: str(item.directory)):
+            with Sessions(settings, target, args.session_id).state(provider, event=True) as data:
+                _, errors = validate_binding(data, target, scopes)
+                problems.extend(f"{target.directory}: {error}" for error in errors)
+        if problems and settings.mode_for(provider) == "enforce":
+            return result("block", "Workflow SDD: " + " ".join(problems))
+        for target in targets:
+            with Sessions(settings, target, args.session_id).state(provider, event=True) as data:
+                data["mutation_count"] = data.get("mutation_count", 0) + 1
+        if scope and any(target != scope for target in targets):
+            with Sessions(settings, scope, args.session_id).state(provider, event=True) as data:
+                linked = set(data.get("linked_scopes", []))
+                linked.update(str(target.directory) for target in targets if target != scope)
+                data["linked_scopes"] = sorted(linked)
+        if problems:
+            return result("warn", "Workflow SDD advisory: " + " ".join(problems))
+        if opaque:
+            arguments = payload.get("tool_input", {})
+            tool_directory = cwd
+            if isinstance(arguments, dict):
+                workdir = arguments.get("workdir") or arguments.get("cwd")
+                tool_directory = plain_path(workdir, cwd) or cwd
+            command_scope = scopes.find(tool_directory)
+            if command_scope:
+                with Sessions(settings, command_scope, args.session_id).state(provider, event=True) as data:
+                    _, unbound = validate_binding(data, command_scope, scopes)
+                    if unbound:
+                        return result("warn", "Workflow SDD cannot determine all destinations of this command. Bind the selected code worktree before source changes; opaque commands are advisory only.")
+        return result()
+    if scope is None:
+        return result()
+    with Sessions(settings, scope, args.session_id).state(provider, event=True) as data:
+        if args.event in {"SessionStart", "SubagentStart", "PreCompact"}:
+            data.setdefault("seen", True)
+            return result(context=task_context(settings, data, full=True))
+        if args.event == "UserPromptSubmit":
+            data.setdefault("seen", True)
+            return result(context=task_context(settings, data, full=False))
+        linked = data.get("linked_scopes", [])
+    if args.event == "Stop":
+        changed = False
+        linked_targets = [scopes.find(absolute(path)) for path in linked]
+        for item in {scope, *(target for target in linked_targets if target)}:
+            with Sessions(settings, item, args.session_id).state(provider, event=True) as data:
+                count = data.get("mutation_count", 0)
+                if count > 0 and data.get("validated_mutation_count", -1) < count and data.get("reminded_mutation_count", -1) < count:
+                    data["reminded_mutation_count"] = count
+                    changed = True
+        if changed:
+            return result("warn", "Workflow SDD: source edits were attempted since the last recorded validation. Run applicable checks, record evidence and update the relevant register before handoff. This reminder does not prevent stopping.")
+    return result()
+
+
+def metadata_command(args: argparse.Namespace, settings: Profile, scopes: Scopes) -> dict[str, Any]:
+    cwd = absolute(args.cwd)
+    scope = scopes.find(cwd)
+    if scope is None:
+        raise ValueError("Bind and validation commands require the configured knowledge root or a registered project worktree.")
+    with Sessions(settings, scope, args.session_id).state(args.provider) as data:
+        if args.command == "bind":
+            if len(args.task_id) > 128 or not settings.task_id_pattern.fullmatch(args.task_id):
+                raise ValueError("Task ID must match the profile task_id_pattern.")
+            if args.level == 1 and (args.spec or args.approval_required or args.approval_ref):
+                raise ValueError("SDD level 1 has no specification or approval gate.")
+            if args.approval_ref and (not args.approval_ref.strip() or len(args.approval_ref) > 1000
+                                      or args.approval_ref.strip().casefold() in {"yes", "approved", "ok", "okay", "confirmed", "pending", "tbd"}):
+                raise ValueError("Approval reference must be a nonempty, concise documented source.")
+            path = spec_path(args.spec, cwd, scope, scopes) if args.spec else None
+            digest, incomplete = inspect_spec(path) if path else (None, ["No specification bound."])
+            previous = dict(data)
+            same_task = previous.get("task_id") == args.task_id
+            if same_task and args.approval_ref and args.approval_ref == previous.get("approval_ref") and digest != previous.get("approved_digest"):
+                raise ValueError("The specification changed after binding the recorded approval. Record fresh approval for its current content.")
+            binding = {"task_id": args.task_id, "level": args.level, "spec": str(path) if path else None,
+                       "approval_required": args.level == 3 or args.approval_required or bool(args.approval_ref)
+                       or (same_task and previous.get("level") == args.level and previous.get("approval_required", False)),
+                       "approval_ref": args.approval_ref,
+                       "approved_digest": digest if args.approval_ref and not incomplete else None}
+            if not same_task:
+                data.clear()
+            elif any(previous.get(key) != binding[key] for key in ("level", "spec", "approved_digest")):
+                data.pop("validation_ref", None)
+                data.pop("validated_mutation_count", None)
+            data.update(binding)
+            _, problems = validate_binding(data, scope, scopes)
+            return {"status": "bound", "scope": str(scope.directory), "task_id": args.task_id,
+                    "level": args.level, "ready_for_source_edits": not problems, "problems": problems}
+        if args.command == "record-validation":
+            if not data.get("task_id"):
+                raise ValueError("Bind the task before recording validation.")
+            if not args.evidence.strip() or len(args.evidence) > 1000:
+                raise ValueError("Provide a concise, nonempty validation evidence reference.")
+            data["validation_ref"] = args.evidence
+            data["validated_mutation_count"] = data.get("mutation_count", 0)
+            return {"status": "recorded", "task_id": data["task_id"], "scope": str(scope.directory)}
+        _, problems = validate_binding(data, scope, scopes)
+        return {"status": "bound" if data.get("task_id") else "unbound", "task_id": data.get("task_id"),
+                "level": data.get("level"), "scope": str(scope.directory), "ready_for_source_edits": not problems,
+                "problems": problems, "validation_ref": data.get("validation_ref"), "mode": settings.mode_for(args.provider)}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", required=True, help="Absolute project profile JSON path")
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("bind", "status", "record-validation", "event"):
+        subparser = commands.add_parser(name)
+        subparser.add_argument("--session-id", required=True)
+        subparser.add_argument("--cwd", required=True)
+        subparser.add_argument("--provider", choices=PROVIDERS, required=name == "event")
+        if name == "bind":
+            subparser.add_argument("--task-id", required=True)
+            subparser.add_argument("--level", type=int, choices=(1, 2, 3), required=True)
+            subparser.add_argument("--spec")
+            subparser.add_argument("--approval-required", action="store_true")
+            subparser.add_argument("--approval-ref")
+        elif name == "record-validation":
+            subparser.add_argument("--evidence", required=True)
+        elif name == "event":
+            subparser.add_argument("--event", choices=EVENTS, required=True)
+    args = parser.parse_args()
+    try:
+        settings = Profile.load(args.profile)
+        scopes = Scopes(settings)
+        session_id(args.session_id)
+        if args.command == "event":
+            payload = json.load(sys.stdin)
+            if not isinstance(payload, dict):
+                raise ValueError("Hook payload must be an object.")
+            response = handle_event(args, payload, settings, scopes)
+        else:
+            response = metadata_command(args, settings, scopes)
+        print(json.dumps(response, ensure_ascii=False))
+        return 0
+    except (ValueError, OSError) as error:
+        if args.command == "event":
+            print(json.dumps(result("warn", "Workflow SDD could not inspect hook metadata; check configuration.")))
+            return 0
+        print(json.dumps({"status": "error", "message": str(error)}, ensure_ascii=False))
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

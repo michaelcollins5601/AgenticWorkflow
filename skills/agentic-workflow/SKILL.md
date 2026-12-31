@@ -1,0 +1,55 @@
+---
+name: agentic-workflow
+description: Onboard an existing Git project into the shared working documents, or classify and guide its spec-driven code changes. Use for repository onboarding, resuming registered work, or preparing development with project-specific decisions and validation.
+---
+
+# Agentic Workflow
+
+Read the installed project's root instructions and canonical profile. The `agentic-workflow doctor` command can identify the profile, document paths and local integration. Respect repository-specific rules and authority; the shared workflow adds coordination and spec practices.
+
+## Onboard a project
+
+1. Discover the selected repository, its worktrees, branch, remote references and uncommitted work using read-only inspection. Review applicable AGENTS/CLAUDE instructions, README, contribution and security policy, existing decisions, roadmap, issue records, architecture and CI/test configuration.
+2. Map the nine working documents to existing sources. Identify overlaps, contradictions, unknown authorities and privacy boundaries. Verify project scope, branch conventions and validation from evidence; distinguish existing rules, proposed choices and open questions.
+3. Ask only for consequential missing choices, such as approval owners, shared/private storage, product priorities and conflicting policies that evidence cannot resolve. Explain the tradeoff. Preserve existing content and record unverified claims as unknown.
+4. Populate or update the canonical files only within the user's approved onboarding scope, retaining existing task IDs and source links. Leave existing instructions, production code, credentials and private data in place. Review the result with the user.
+
+Use the central [workflow guide](../../docs/workflow.md) for detailed onboarding and project policy boundaries.
+
+## Start and continue a development task
+
+Read the canonical AGENTS.md and scan BUGS.md and DEVELOPMENT.md. Load relevant entries from MISSION, ROADMAP, COMPLETED, INSIGHTS, DECISIONS and ARCHITECTURE. Reuse an existing task ID and confirm ownership, branch and worktree. Match the profile's task ID convention; if legacy IDs need another pattern, reconcile it with the owner before adjusting the project profile. Register the outcome, next action and known evidence in the appropriate canonical record.
+
+Choose one level before code edits.
+
+- **Level 1** — Bounded, understood change. Record the intended outcome and planned check in the task entry.
+- **Level 2** — Ordinary multi-step work. Write a compact Markdown spec with exact headings `## Requirements`, `## Plan`, `## Validation`. Obtain actual approval when a consequential choice requires it.
+- **Level 3** — High-impact scientific, architectural, behavioral, security or data-sensitive work. Write the same spec and obtain explicit approval from the relevant project authorities before implementation.
+
+Use [the central spec template](../../templates/SPEC-TEMPLATE.md), placing it under a configured spec root. Keep private evidence local. A spec can use the existing shared Git documentation workflow when the project permits it. Keep validation results in the separate `## Validation results` section.
+
+Reuse relevant available skills and the project's own build, test, review and validation practices. For a read-only investigation, record useful findings without binding code work.
+
+## Provider guard
+
+For a configured Codex or Claude session, use the **actual hook-provided session ID**, selected worktree, exact provider and canonical absolute profile path. The guard runs from the central checkout; use its actual installation path. Replace example placeholders below.
+
+```sh
+python3 "$WORKFLOW_ROOT/agentic_workflow/guard.py" --profile "$PROFILE" bind \
+  --session-id "$SESSION_ID" --cwd "$WORKTREE" --provider codex \
+  --task-id "$TASK_ID" --level 1
+```
+
+Use `--provider claude` for Claude. For levels 2/3 select the appropriate level and pass `--spec "$SPEC"`. Add `--approval-required` for Level 3 or a consequential Level 2 decision. Supply `--approval-ref "$APPROVAL_REFERENCE"` only after the actual approval. The guard binds approval to the Requirements, Plan and Validation sections; rebind when those sections change and obtain fresh approval where required. A separate validation-results entry can be updated during execution.
+
+When checking state, use `status` with the same profile, session, worktree and provider. If the hook is still in warning mode, follow the process and use its observations to assess coverage before enforcement. Other agents can apply the workflow manually without provider-specific integration.
+
+After actual validation, record evidence using the same profile and task binding:
+
+```sh
+python3 "$WORKFLOW_ROOT/agentic_workflow/guard.py" --profile "$PROFILE" record-validation \
+  --session-id "$SESSION_ID" --cwd "$WORKTREE" --provider codex \
+  --evidence "$ACTUAL_VALIDATION_REFERENCE"
+```
+
+Record actual commands, results, revision, environment, skipped checks and uncertainty in the task/spec. A receipt records an evidence reference; independent review or scientific acceptance still depends on applicable results and authority. On completion update the original record and COMPLETED.md, preserving unresolved questions. Keep policy in AGENTS.md, decisions in DECISIONS.md, durable insights in INSIGHTS.md and live progress in the task record.

@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+PYTHON="${AGENTIC_WORKFLOW_PYTHON:-python3}"
+exec "$PYTHON" -B -c 'import pathlib, sys; launcher = pathlib.Path(sys.argv.pop(1)).resolve(); sys.path.insert(0, str(launcher.parents[1])); from agentic_workflow.cli import main; raise SystemExit(main())' "$0" "$@"

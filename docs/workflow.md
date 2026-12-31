@@ -1,0 +1,59 @@
+# A project workflow
+
+AgenticWorkflow supplies a small set of canonical Markdown documents and a shared procedure for development. Adapt project-specific policy to the actual repository, its decision owners and engineering practices.
+
+## First onboarding
+
+Start with `agentic-workflow onboard <project-path> --provider codex` or use `--provider claude`. The default prints a tailored prompt for your agent. Add `--launch` only when you want the selected local CLI to open directly.
+
+Read-only discovery comes first:
+
+1. Locate the Git root and registered worktrees, inspect branch and pending changes, and identify existing working instructions. Examine repository documentation, applicable constraints, issue history, roadmap, decisions, architecture and CI/build/test entry points.
+2. Compare the existing sources with the intended nine documents. Identify overlapping records, conflicts, current work, missing evidence and unknown decision owners.
+3. Resolve straightforward mappings from evidence. Ask the project owner about substantive choices that remain, such as access, authority, inconsistent policies, shareable material or future scope.
+4. Populate the canonical files from verified sources within the approved onboarding scope. Preserve original content and IDs, link detailed documents, and mark missing or provisional facts. Review the result with the owner.
+
+An old document can remain an important historical source. Keep a single current record for each active task or decision, and reference its source instead of maintaining parallel status text. Existing instructions, regulatory obligations and team conventions continue to apply.
+
+## The nine working documents
+
+| Always read at task start | Purpose |
+|---|---|
+| AGENTS.md | Project-specific working policy and routing. |
+| BUGS.md | Open issues, evidence and next action. |
+| DEVELOPMENT.md | Active deliverables, ownership, branches, progress and handoff. |
+
+Read the relevant entries in these six as appropriate:
+
+| Document | Purpose |
+|---|---|
+| MISSION.md | Actual intended outcomes and users. |
+| ROADMAP.md | Priorities and proposed future scope; commitment status is explicit. |
+| COMPLETED.md | Delivered outcomes, review/release and validation evidence. |
+| INSIGHTS.md | Durable lessons with sources and limitations. |
+| DECISIONS.md | Approval owner, scope, date, source and supersession. |
+| ARCHITECTURE.md | System responsibilities, interfaces, data flow and source revision. |
+
+Use stable existing task IDs. Capture significant progress, failed approaches, dependencies and next steps in the relevant record; link specifications and detailed reports. Refresh the record after resuming work. At handoff, record what changed, what was verified and what remains.
+
+## Three levels of development
+
+| Level | Example | Evidence before code work |
+|---|---|---|
+| 1 | Known localized fix or maintenance | Intended outcome and a planned check in the task record. |
+| 2 | Ordinary change spanning several files or steps | Markdown spec with Requirements, Plan and Validation; actual approval when a consequential choice requires it. |
+| 3 | Change to important system behavior, data, contracts, scientific rules or architecture | Structured spec and explicit approval from the project authorities. |
+
+A small change with wide impact belongs in the appropriate higher level. Confirm scientific, security, data or compliance decisions with the applicable owner when necessary.
+
+Use [SPEC-TEMPLATE.md](../templates/SPEC-TEMPLATE.md) in a configured spec root. The guard requires exact `## Requirements`, `## Plan` and `## Validation` headings for levels 2 and 3. Keep `## Validation results` separate and fill it with actual completed checks. A real approval reference is a dated decision, recorded owner statement, or review with the necessary authority and scope. An approval applies to the bound requirements, plan and validation; meaningful changes require rebinding and renewed approval when the approved decision changes.
+
+Use the [shared skill](../skills/agentic-workflow/SKILL.md) for precise provider commands. The project owner remains responsible for defining acceptable tests, environments and review requirements. The guard records workflow state and evidence references; it cannot judge the quality of a specification or establish that test results are true.
+
+## Policy, skill and guard
+
+- **Project policy** lives in the canonical documents and records decisions specific to that repository.
+- **Shared skill** describes the onboarding, planning and validation procedure. Every installed project can point to the same central copy.
+- **Provider hooks and Git guard** apply local checks using a per-project profile. Start in warning mode and review the actual coverage in real sessions before enabling enforcement.
+
+The same manual process works with other agents. Automatic provider support depends on the installed adapters and the agent client exposing compatible hook events.
