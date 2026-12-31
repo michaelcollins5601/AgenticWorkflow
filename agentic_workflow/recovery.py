@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 import re
 
 from . import knowledge as kb
@@ -145,6 +146,8 @@ def refresh(settings, scope, data, event, edited=()):
         return ""
     data["recovery_files"] = files
     rows = facts(settings, scope, data["task_id"], files)
+    if event == "check":
+        edited = set(edited) | {Path(path) for path in data.get("_document_writes", ())}
     if edited:
         previous = dict(data.get("recovery", {}))
         for name in files:

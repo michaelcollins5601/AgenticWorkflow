@@ -6,20 +6,13 @@ import re
 from urllib.parse import unquote
 
 from agentic_workflow import knowledge as k
+from agentic_workflow.document_tracking import stamp as _stamp
 from agentic_workflow.profile import Profile, Scope, inside, git
 
 SOURCES = (*k.REGISTERS, "DECISIONS.md")
 LINK = re.compile(r"\]\(\s*(?:<([^>\n]+)>|([^()\s]+))(?:\s+\"[^\"]*\")?\s*\)")
 STATUS = re.compile(r"(?:^|[|·;.—-]\s*)status\s*:\s*(.+)", re.I)
 ACTIVE = re.compile(r"^(active|open|in progress|approved|current|blocked)\b", re.I)
-
-
-def _stamp(path):
-    try:
-        info = path.stat()
-        return [info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
-    except (AttributeError, OSError, ValueError):
-        return None
 
 
 def _stamps(settings, scope):
@@ -54,14 +47,21 @@ def _signature(records):
 
 def start(settings, scope, data):
     task = data.get("task_id")
-    if not task or not settings.workflow_features.get("maintenance") or data.get("maintenance", {}).get("task") == task:
+    if not task or not settings.workflow_features.get("maintenance"):
         return
-    stamps = _stamps(settings, scope)
-    entries = {}
-    for name in stamps:
+    state = data.get("maintenance", {})
+    if state.get("task") != task:
+        state = {"task": task}
+    bound = dict(state.get("bind", {}))
+    last = dict(state.get("last", {}))
+    stamps = dict(state.get("stamps", {}))
+    for name, current in _stamps(settings, scope).items():
+        if name in bound:
+            continue
         lines = _lines(settings, scope, name)
-        entries[name] = _signature(_records(settings, lines, name, task)) if lines is not None else None
-    data["maintenance"] = {"task": task, "bind": entries, "last": entries, "stamps": stamps}
+        bound[name] = last[name] = _signature(_records(settings, lines, name, task)) if lines is not None else None
+        stamps[name] = current
+    data["maintenance"] = {**state, "bind": bound, "last": last, "stamps": stamps}
 
 
 def observe(settings, scope, data, paths):
@@ -261,7 +261,9 @@ def _run(args):
         if not args.provider or not args.session_id:
             raise ValueError("--changed requires the bound --provider and --session-id.")
         session = Sessions(settings, scope, args.session_id)
-        state = read_state(session.path(args.provider)).get("maintenance")
+        data = read_state(session.path(args.provider))
+        session.load_documents(data, args.provider)
+        state = data.get("maintenance")
         if not state:
             raise ValueError("Bind a task in this worktree with maintenance enabled first.")
     findings, _ = _audit(settings, scope, state, full=args.full, explicit=True)

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from contextlib import contextmanager
 import fcntl
 import hashlib
@@ -56,6 +57,7 @@ def write_state(path: Path, data: dict[str, Any]) -> None:
 
 class Sessions:
     def __init__(self, settings: Profile, scope: Scope, identifier: str) -> None:
+        self.settings = settings
         self.directory = settings.state_dir
         self.scope = scope
         self.identifier = session_id(identifier)
@@ -68,6 +70,15 @@ class Sessions:
 
     def path(self, provider: str) -> Path:
         return self.directory / f"{self.key}-{provider}.json"
+
+    def document_actor(self, provider):
+        from agentic_workflow.document_tracking import actor_id
+        return actor_id(self.settings, provider, self.identifier)
+
+    def load_documents(self, data, provider):
+        if any(self.settings.workflow_features.get(feature) for feature in ("maintenance", "recovery")):
+            from agentic_workflow.document_tracking import load_shared
+            load_shared(self.settings, self.scope, data, self.document_actor(provider))
 
     @contextmanager
     def state(self, provider: str | None, *, event: bool = False):
@@ -91,7 +102,14 @@ class Sessions:
                 path = existing[0] if existing else neutral
             data = read_state(path)
             previous = dict(data)
+            storage_provider = path.stem.rsplit("-", 1)[-1]
+            self.storage_provider = storage_provider
+            self.load_documents(data, storage_provider)
             yield data
+            if any(self.settings.workflow_features.get(feature) for feature in ("maintenance", "recovery")):
+                from agentic_workflow.document_tracking import save_shared
+                save_shared(self.settings, self.scope, data, self.document_actor(storage_provider))
+                data.pop("_document_writes", None)
             if data != previous:
                 write_state(path, data)
 
@@ -310,7 +328,7 @@ def action_targets(payload: dict[str, Any], cwd: Path) -> tuple[list[Path], bool
     tool = tool.split("__")[-1]
     arguments = payload.get("tool_input", {})
     if isinstance(arguments, str):
-        return patch_targets(arguments, cwd), tool in {"exec", "bash", "exec_command", "shell"}
+        return patch_targets(arguments, cwd), tool in {"exec", "bash", "exec_command", "shell", "js", "python", "node_repl", "powershell"}
     if not isinstance(arguments, dict):
         return [], False
     workdir = arguments.get("workdir") or arguments.get("cwd")
@@ -326,7 +344,7 @@ def action_targets(payload: dict[str, Any], cwd: Path) -> tuple[list[Path], bool
     if tool in {"bash", "exec_command", "shell", "run_command", "terminal"}:
         command = arguments.get("command") or arguments.get("cmd")
         return shell_targets(command, cwd) if isinstance(command, str) else ([], True)
-    if tool in {"exec", "js", "python", "node_repl"}:
+    if tool in {"exec", "js", "python", "node_repl", "powershell"}:
         return [], True
     return [], False
 
@@ -448,13 +466,13 @@ def handle_event(args: argparse.Namespace, payload: dict[str, Any], settings: Pr
         if scope and features.get("recovery") and args.event == "PreToolUse":
             with Sessions(settings, scope, args.session_id).state(provider, event=True) as data:
                 data.pop("startup", None)
+        if args.event == "PostToolUse" and scope:
+            from agentic_workflow import document_tracking
+            docs = document_tracking.observe_event(settings, scope, scopes, args, payload, paths, opaque)
         if docs and scope and args.event == "PostToolUse":
             with Sessions(settings, scope, args.session_id).state(provider, event=True) as data:
-                if features.get("maintenance"):
-                    from agentic_workflow import maintenance
-                    maintenance.observe(settings, scope, data, docs)
                 if features.get("recovery"):
-                    notice = recovery.refresh(settings, scope, data, "check", docs)
+                    notice = recovery.refresh(settings, scope, data, "check")
 
         if args.event == "PostToolUse":
             if simplify_enabled:
@@ -476,6 +494,9 @@ def handle_event(args: argparse.Namespace, payload: dict[str, Any], settings: Pr
                 problems.extend(f"{target.directory}: {error}" for error in errors)
         if problems and settings.mode_for(provider) == "enforce":
             return result("block", "Workflow SDD: " + " ".join(problems))
+        if scope:
+            from agentic_workflow import document_tracking
+            document_tracking.observe_event(settings, scope, scopes, args, payload, paths, opaque)
         notices = []
         if docs and scope and features.get("coordination"):
             with Sessions(settings, scope, args.session_id).state(provider, event=True) as data:
@@ -547,10 +568,11 @@ def handle_event(args: argparse.Namespace, payload: dict[str, Any], settings: Pr
     if args.event == "Stop":
         validation_pending = False
         reminders = []
+        scoped_notices = []
         linked_targets = [scopes.find(absolute(path)) for path in linked]
         for item in {scope, *(target for target in linked_targets if target)}:
             with Sessions(settings, item, args.session_id).state(provider, event=True) as data:
-                reminders.extend(handoff_notices(settings, item, data))
+                scoped_notices.extend((item.directory, notice) for notice in handoff_notices(settings, item, data))
                 count = data.get("mutation_count", 0)
                 if count > 0 and data.get("validated_mutation_count", -1) < count and data.get("reminded_mutation_count", -1) < count:
                     data["reminded_mutation_count"] = count
@@ -566,6 +588,13 @@ def handle_event(args: argparse.Namespace, payload: dict[str, Any], settings: Pr
                     cleanup_notice = simplify_tracking.reminder(settings, item, data)
                     if cleanup_notice and cleanup_notice not in reminders:
                         reminders.append(cleanup_notice)
+        # Shared document baselines suppress notices for the same file. Identical
+        # text can still describe distinct repository-backed documents.
+        counts = Counter(notice for _, notice in scoped_notices)
+        for directory, notice in scoped_notices:
+            if counts[notice] > 1:
+                notice = f"[{directory}] {notice}"
+            reminders.append(notice)
         if validation_pending:
             reminders.insert(0, "Source edits were attempted since the last recorded validation. Run applicable checks, record evidence and update the relevant register before handoff.")
         if reminders:
@@ -580,7 +609,8 @@ def metadata_command(args: argparse.Namespace, settings: Profile, scopes: Scopes
         raise ValueError("Bind and validation commands require the configured knowledge root or a registered project worktree.")
     if settings.knowledge_check == "warn":
         from agentic_workflow import knowledge_tracking
-    with Sessions(settings, scope, args.session_id).state(args.provider) as data:
+    session = Sessions(settings, scope, args.session_id)
+    with session.state(args.provider) as data:
         features = settings.workflow_features
         if args.command == "resume":
             if not features.get("recovery") or not data.get("task_id"):
@@ -626,6 +656,8 @@ def metadata_command(args: argparse.Namespace, settings: Profile, scopes: Scopes
                 data.pop("validation_ref", None)
                 data.pop("validated_mutation_count", None)
             data.update(binding)
+            if not same_task:
+                session.load_documents(data, session.storage_provider)
             if settings.knowledge_check == "warn":
                 knowledge_tracking.start(settings, scope, data, significant=args.knowledge_task)
             _, problems = validate_binding(data, scope, scopes)
@@ -635,7 +667,7 @@ def metadata_command(args: argparse.Namespace, settings: Profile, scopes: Scopes
                 response["features"] = sorted(key for key, enabled in features.items() if enabled)
             if features.get("recovery"):
                 from agentic_workflow import recovery
-                brief = recovery.refresh(settings, scope, data, "bind")
+                brief = recovery.refresh(settings, scope, data, "restore" if not same_task and previous.get("task_id") else "bind")
                 if brief:
                     response["context"] = brief
             if features.get("coordination") and args.provider:

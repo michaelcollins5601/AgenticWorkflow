@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from agentic_workflow import cli
 from agentic_workflow.identity import project_identity, registered_profile
-from agentic_workflow.install import CENTRAL, DOCUMENTS
+from agentic_workflow.install import CENTRAL, DOCUMENTS, LEGACY_EVENT_MATCHER, EVENT_MATCHER
 from agentic_workflow.profile import Profile
 
 
@@ -207,6 +207,25 @@ class InstallTests(unittest.TestCase):
             self.git("push", "-q")
             self.invoke("update", "--apply")
             self.assertEqual(self.git("rev-parse", "HEAD", cwd=central), self.git("rev-parse", "HEAD"))
+
+    def test_merge_upgrades_legacy_tool_matcher_without_duplicate_hook(self):
+        self.install()
+        path = self.repo / ".codex/hooks.json"
+        config = json.loads(path.read_text())
+        for event in ("PreToolUse", "PostToolUse"):
+            config["hooks"][event][0]["matcher"] = LEGACY_EVENT_MATCHER
+        custom = {"matcher": "Read", "hooks": [{"type": "command", "command": "echo custom"}]}
+        config["hooks"]["PreToolUse"].append(custom)
+        path.write_text(json.dumps(config))
+        self.install("--merge-hooks")
+        updated = json.loads(path.read_text())["hooks"]
+        self.assertEqual(updated["PreToolUse"][1:], [custom])
+        self.assertEqual(len(updated["PostToolUse"]), 1)
+        for event in ("PreToolUse", "PostToolUse"):
+            matcher = updated[event][0]["matcher"]
+            self.assertEqual(matcher, EVENT_MATCHER)
+            for name in ("exec", "functions.exec", "functions.apply_patch", "mcp__host__exec_command"):
+                self.assertIsNotNone(re.fullmatch(matcher, name), name)
 
     def test_launcher_works_through_symlink(self):
         launcher = self.directory / "workflow"

@@ -18,12 +18,13 @@ DOCUMENTS = (
 )
 PROVIDERS = ("codex", "claude")
 DEFAULT_SHARED = {"MISSION.md", "ROADMAP.md", "ARCHITECTURE.md"}
-EVENT_MATCHER = (
+LEGACY_EVENT_MATCHER = (
     r"^(?:Bash|PowerShell|apply_patch|Edit|Write|MultiEdit|NotebookEdit|"
     r"exec_command|shell|run_command|terminal|exec|js|python|node_repl|"
     r"mcp__.*(?:write|edit|apply_patch|delete|remove|create|update|commit|push|"
     r"exec|shell|run_command|terminal|js|python|node_repl).*)$"
 )
+EVENT_MATCHER = r"^(?:functions\.)?" + LEGACY_EVENT_MATCHER[1:]
 MANAGED_START = "<!-- agentic-workflow:begin -->"
 MANAGED_END = "<!-- agentic-workflow:end -->"
 
@@ -396,6 +397,13 @@ def install_provider(project: Project, provider: str, changes: Changes, *, merge
                 for group in groups:
                     if group in event_groups:
                         continue
+                    # Upgrade our previous exact matcher without adding a second hook.
+                    # Custom or user-owned definitions still require normal reconciliation.
+                    if event in {"PreToolUse", "PostToolUse"}:
+                        legacy = {**group, "matcher": LEGACY_EVENT_MATCHER}
+                        if legacy in event_groups:
+                            event_groups[event_groups.index(legacy)] = group
+                            continue
                     commands = [h for old in event_groups if isinstance(old, dict)
                                 for h in old.get("hooks", []) if isinstance(h, dict)]
                     if any(h.get("statusMessage") == f"Agentic Workflow {event}" for h in commands):
