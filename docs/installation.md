@@ -116,3 +116,15 @@ To opt into the independent knowledge-handoff pilot, add this field to the exist
 The profile uses schema version 1 and explicit absolute paths for the repository, knowledge root, document paths, spec roots and private state. Set `pr_base` and `protected_branches` to the agreed branch policy. Configure `private_directories`, `private_names` and `raw_advisory_suffixes` for the project's private-material rules. Use `task_id_pattern` to accommodate the approved task ID format. Keep the actual profile private.
 
 The Git pre-commit check examines staged added, modified, copied, renamed and type-changed files for configured private paths, common credential patterns and machine-local workflow references. Raw file-extension advisories remain warnings. The pre-push check handles protected remote branch updates and deletions. Enforcement checks these supported cases; remote branch policy and broader content review remain important. Opaque tool commands, arbitrary private content, unsupported events and previously pushed material can escape local checks.
+
+## Optional Simplify maintenance
+
+Each new installation provisions the dedicated `CLEANUP.md` register. Mixed storage keeps it private by default; include `CLEANUP.md` in `--shared-docs` to choose Git storage. Existing projects can enable Simplify without reinstalling their other documents or provider hooks.
+
+```sh
+agentic-workflow simplify /path/to/project --enable warn --dry-run
+agentic-workflow simplify /path/to/project --enable warn
+agentic-workflow simplify /path/to/project --deep --dry-run
+```
+
+The default is `off`; `warn` provides findings and bounded handoff advisories. Opt into `auto` after reviewing the project's pilot. Simplify uses the existing profile and shared skill; the [maintenance guide](simplify.md) explains storage, candidate handling, and approval/validation boundaries.

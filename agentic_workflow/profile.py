@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -26,6 +26,7 @@ DEFAULT_PRIVATE_NAMES = frozenset({
     "id_rsa", "id_ed25519", "id_ecdsa", "CLAUDE.local.md",
 })
 DEFAULT_TASK_ID_PATTERN = r"[A-Z][A-Z0-9]*-[A-Z0-9][A-Z0-9-]{0,47}"
+SIMPLIFY_MODES = ("off", "warn", "auto")
 
 
 class ProfileError(ValueError):
@@ -72,6 +73,52 @@ def relative_entries(data: dict[str, Any], name: str, default=(), *, basename=Fa
     return frozenset(items)
 
 
+def simplify_defaults() -> dict[str, Any]:
+    return {"mode": "off", "protected_paths": [], "regenerable_files": {}, "validation_commands": []}
+
+
+def argv_list(value: Any, name: str) -> list[str]:
+    if not isinstance(value, list) or not value or len(value) > 128:
+        raise ProfileError(f"{name} must be a nonempty argv list.")
+    text_field(value[0], name, max_length=4096)
+    if value[0].startswith("-"):
+        raise ProfileError(f"{name} must start with an executable name.")
+    for item in value:
+        if not isinstance(item, str) or len(item) > 4096 or any(ord(char) < 32 for char in item):
+            raise ProfileError(f"{name} must contain bounded argument strings without control characters.")
+    return list(value)
+
+
+def simplify_config(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ProfileError("simplify must be a configuration object.")
+    defaults = simplify_defaults()
+    if set(value) - defaults.keys():
+        raise ProfileError("simplify contains an unknown configuration field.")
+    mode = value.get("mode", "off")
+    if mode not in SIMPLIFY_MODES:
+        raise ProfileError("simplify.mode must be off, warn or auto.")
+    protected_paths = sorted(relative_entries(value, "protected_paths"))
+    regenerable = value.get("regenerable_files", {})
+    if not isinstance(regenerable, dict):
+        raise ProfileError("simplify.regenerable_files must map exact relative paths to approved argv lists.")
+    relative_entries({"paths": list(regenerable)}, "paths")
+    recipes = {}
+    for path, recipe in regenerable.items():
+        # The placeholder must name the disposable verification output, never the executable.
+        if any(character in path for character in "*?[]"):
+            raise ProfileError("simplify.regenerable_files requires exact paths, without glob patterns.")
+        argv = argv_list(recipe, "simplify.regenerable_files argv")
+        if "{output}" in argv[0] or not any("{output}" in arg for arg in argv[1:]):
+            raise ProfileError("Each regeneration recipe must accept a {output} argument.")
+        recipes[path] = argv
+    validations = value.get("validation_commands", [])
+    if not isinstance(validations, list):
+        raise ProfileError("simplify.validation_commands must be a list of argv lists.")
+    return {"mode": mode, "protected_paths": protected_paths, "regenerable_files": recipes,
+            "validation_commands": [argv_list(command, "simplify.validation_commands argv") for command in validations]}
+
+
 def suffix_entries(data: dict[str, Any], name: str, default=()) -> frozenset[str]:
     items = string_list(data, name, default)
     if any(not re.fullmatch(r"\.[A-Za-z0-9_.+-]+", item) for item in items):
@@ -111,6 +158,7 @@ class Profile:
     validation_commands: list[Any] | dict[str, Any]
     authorities: list[Any] | dict[str, Any]
     knowledge_check: str = "off"
+    simplify: dict[str, Any] = field(default_factory=simplify_defaults)
 
     @classmethod
     def load(cls, profile_path: str | Path) -> Profile:
@@ -178,7 +226,7 @@ class Profile:
                    relative_entries(data, "source_dirs", DEFAULT_SOURCE_DIRS),
                    relative_entries(data, "source_excluded_dirs", DEFAULT_SOURCE_EXCLUDED_DIRS),
                    task_id_pattern, {key: modes.get(key, "warn") for key in MODE_KEYS}, validation_commands, authorities,
-                   knowledge_check)
+                   knowledge_check, simplify_config(data.get("simplify", {})))
 
     def mode_for(self, provider: str | None) -> str:
         return self.modes.get(provider, "warn")

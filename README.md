@@ -4,10 +4,11 @@ A reusable local workflow for AI-assisted software development. It maintains com
 
 ## What it provides
 
-- **Nine working documents** — policy, mission, roadmap, open issues, active development, completed work, insights, decisions and architecture.
+- **Nine working context documents** — policy, mission, roadmap, open issues, active development, completed work, insights, decisions and architecture.
 - **Spec-driven development** — small changes use a lightweight task entry, multi-step work uses a structured spec, and consequential changes follow the project's approval process.
 - **One shared skill and runtime** — central updates serve all connected projects without copying core code or overwriting project knowledge.
 - **Optional local guard** — Codex and Claude adapters can track task binding, spec requirements, approval references and validation evidence. Git hooks can check staged private-path patterns and protected remote refs.
+- **Optional Simplify maintenance** — bounded task checks and explicitly requested deep cleanup with a project-specific `CLEANUP.md`; automatic changes require safe evidence, while complex changes require approval and a Git checkpoint.
 - **Project onboarding** — read-only repository discovery first, then evidence-based documentation and review with the project owner.
 
 ## Quick start
@@ -36,6 +37,15 @@ agentic-workflow discovery disable --provider claude
 ```
 
 Choose only the providers you want to integrate. Enabling discovery adds a user-level hook and preserves unrelated settings. Review the new command through the provider's normal trust workflow; status reports the stored opt-in state. Discovery is disabled until explicitly enabled.
+
+## Optional Simplify maintenance
+
+```sh
+agentic-workflow simplify . --enable warn
+agentic-workflow simplify . --deep --dry-run
+```
+
+The feature defaults to off and has its own opt-in. Use the [Simplify guide](docs/simplify.md) and [shared skill](skills/simplify/SKILL.md) for the task handoff, reviewed cleanup and validation workflow.
 
 ## Development
 

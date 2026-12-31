@@ -9,11 +9,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .identity import project_identity, registry_root
+from .profile import simplify_defaults
 
 CENTRAL = Path(__file__).resolve().parents[1]
 DOCUMENTS = (
     "AGENTS.md", "MISSION.md", "ROADMAP.md", "BUGS.md", "DEVELOPMENT.md",
-    "COMPLETED.md", "INSIGHTS.md", "DECISIONS.md", "ARCHITECTURE.md",
+    "COMPLETED.md", "INSIGHTS.md", "DECISIONS.md", "ARCHITECTURE.md", "CLEANUP.md",
 )
 PROVIDERS = ("codex", "claude")
 DEFAULT_SHARED = {"MISSION.md", "ROADMAP.md", "ARCHITECTURE.md"}
@@ -184,18 +185,46 @@ def ignore(project: Project, changes: Changes, *paths: str) -> None:
             stream.write("\n# Agentic Workflow local artifacts\n" + "\n".join(new) + "\n")
 
 
+def existing_cleanup_path(project: Project, root: Path, canonical: Path, *, shared: bool) -> Path:
+    """Adopt one existing register when its storage matches; never silently duplicate it."""
+    if canonical.resolve() != canonical:
+        raise InstallError(f"Preserved user-owned ledger link {canonical}; select a canonical file first.")
+    candidates = (canonical, root / "CLEANUP.md", project.repository / "CLEANUP.md",
+                  project.repository / "docs/CLEANUP.md", project.repository / "agentic-workflow/CLEANUP.md")
+    existing = set()
+    for candidate in candidates:
+        if not exists(candidate):
+            continue
+        if not candidate.is_file():
+            raise InstallError(f"Preserved existing non-file ledger path {candidate}.")
+        existing.add(candidate.resolve())
+    if len(existing) > 1:
+        raise InstallError("Multiple CLEANUP.md files exist; reconcile them into one canonical register first.")
+    if existing:
+        candidate = next(iter(existing))
+        if shared and candidate.is_relative_to(project.repository):
+            return candidate
+        if not shared and candidate.is_relative_to(root) and not candidate.is_relative_to(project.repository):
+            return candidate
+        raise InstallError(f"Preserved existing ledger {candidate}; reconcile its storage before enabling Simplify.")
+    return canonical
+
+
 def new_profile(project: Project, storage: str, shared: set[str], display_name: str,
                 pr_base: str, protected: list[str]) -> dict:
     private = project.registry / "knowledge"
     view = project.repository / "agentic-workflow"
     knowledge = view if storage == "git" else private
     docs = {name: str((view if name in shared else private) / name) for name in DOCUMENTS}
+    docs["CLEANUP.md"] = str(existing_cleanup_path(project, knowledge, Path(docs["CLEANUP.md"]),
+                                                    shared="CLEANUP.md" in shared))
     specs = (view if "specs" in shared else private) / "specs"
     private_paths = [f"agentic-workflow/{name}" for name in DOCUMENTS if name not in shared]
     if "specs" not in shared:
         private_paths.append("agentic-workflow/specs")
-    private_paths.extend(("agentic-workflow/skill", ".agents/skills/agentic-workflow",
-                          ".claude/skills/agentic-workflow"))
+    private_paths.extend(("agentic-workflow/skill", "agentic-workflow/simplify",
+                          ".agents/skills/agentic-workflow", ".claude/skills/agentic-workflow",
+                          ".agents/skills/simplify", ".claude/skills/simplify"))
     return {
         "schema_version": 1,
         "project_id": project.project_id,
@@ -215,6 +244,7 @@ def new_profile(project: Project, storage: str, shared: set[str], display_name: 
         "modes": {"codex": "warn", "claude": "warn", "git": "warn"},
         "validation_commands": [],
         "authorities": {},
+        "simplify": simplify_defaults(),
     }
 
 
@@ -222,8 +252,10 @@ def is_private(path: Path, project: Project) -> bool:
     return not path.is_relative_to(project.repository)
 
 
-def bridge_text() -> str:
-    links = "\n".join(f"- [{name}](agentic-workflow/{name})" for name in DOCUMENTS)
+def bridge_text(documents: tuple[str, ...] = DOCUMENTS, cleanup_link: str = "agentic-workflow/CLEANUP.md") -> str:
+    links = "\n".join(f"- [{name}](agentic-workflow/{name})" for name in documents if name != "CLEANUP.md")
+    if "CLEANUP.md" in documents:
+        links += f"\n- [Cleanup register]({cleanup_link}) (maintenance only)\n- [Simplify skill](agentic-workflow/simplify/SKILL.md)"
     return (f"{MANAGED_START}\n# Agentic Workflow\n\n"
             "Read [AGENTS.md](agentic-workflow/AGENTS.md), scan [BUGS.md](agentic-workflow/BUGS.md) "
             "and [DEVELOPMENT.md](agentic-workflow/DEVELOPMENT.md) at task start. Use the canonical document paths "
@@ -233,9 +265,10 @@ def bridge_text() -> str:
             f"{MANAGED_END}\n")
 
 
-def install_bridge(project: Project, worktree: Path, changes: Changes, managed: bool) -> None:
+def install_bridge(project: Project, worktree: Path, changes: Changes, managed: bool,
+                   documents: tuple[str, ...] = DOCUMENTS, cleanup_link: str = "agentic-workflow/CLEANUP.md") -> None:
     path = worktree / "AGENTS.md"
-    block = bridge_text()
+    block = bridge_text(documents, cleanup_link)
     if not exists(path):
         ignore(project, changes, "AGENTS.md")
         changes.text(path, block)
@@ -253,6 +286,17 @@ def install_bridge(project: Project, worktree: Path, changes: Changes, managed: 
         changes.warn(f"Kept existing managed block at {path}; inspect it before migration.")
         return
     changes.text(path, content.rstrip() + "\n\n" + block, replace=True)
+
+
+def install_skill_link(project: Project, worktree: Path, relative: str, skill: str, changes: Changes) -> None:
+    path = worktree / relative
+    if symlink_parent(worktree, path) or tracked(worktree, path):
+        changes.warn(f"Preserved user-owned skill path {path}; use the shared {skill} skill directly.")
+        return
+    target = CENTRAL / "skills" / skill
+    if not exists(path) or (path.is_symlink() and path.resolve() == target.resolve()):
+        ignore(project, changes, relative)
+    changes.link(path, target)
 
 
 def install_document_view(project: Project, profile: dict, changes: Changes) -> None:
@@ -279,8 +323,9 @@ def install_document_view(project: Project, profile: dict, changes: Changes) -> 
             if not is_private(target, project):
                 # Shared docs are versioned. A linked worktree obtains its own copies from Git.
                 # The profile continues to resolve the canonical shared files in the main checkout.
-                if not exists(link):
-                    changes.warn(f"Shared document {link} is not present in this branch; use the profile's canonical path.")
+                shared_path = worktree / target.relative_to(project.repository)
+                if not exists(shared_path):
+                    changes.warn(f"Shared document {shared_path} is not present in this branch; use the profile's canonical path.")
                 continue
             if tracked(worktree, link):
                 changes.warn(f"Kept tracked path {link}; local document remains in the profile's knowledge root.")
@@ -288,11 +333,9 @@ def install_document_view(project: Project, profile: dict, changes: Changes) -> 
             if not exists(link) or (link.is_symlink() and link.resolve() == target.resolve()):
                 ignore(project, changes, f"agentic-workflow/{name}")
             changes.link(link, target)
-        skill = view / "skill"
-        if not tracked(worktree, skill):
-            if not exists(skill):
-                ignore(project, changes, "agentic-workflow/skill")
-            changes.link(skill, CENTRAL / "skills/agentic-workflow")
+        install_skill_link(project, worktree, "agentic-workflow/skill", "agentic-workflow", changes)
+        if "CLEANUP.md" in paths:
+            install_skill_link(project, worktree, "agentic-workflow/simplify", "simplify", changes)
 
 
 def hook_definition(provider: str, profile_path: Path) -> dict:
@@ -375,14 +418,9 @@ def install_provider(project: Project, provider: str, changes: Changes, *, merge
                 changes.link(link, path)
             else:
                 changes.warn(f"Kept tracked Codex settings {link}; review its hook configuration.")
-        skill_path = worktree / (".agents/skills/agentic-workflow" if provider == "codex"
-                                 else ".claude/skills/agentic-workflow")
-        if symlink_parent(worktree, skill_path):
-            changes.warn(f"Preserved user-owned skill directory link: {skill_path}")
-        elif not tracked(worktree, skill_path):
-            if not exists(skill_path):
-                ignore(project, changes, skill_path.relative_to(worktree).as_posix())
-            changes.link(skill_path, CENTRAL / "skills/agentic-workflow")
+        skills_directory = ".agents/skills" if provider == "codex" else ".claude/skills"
+        for skill in ("agentic-workflow", "simplify"):
+            install_skill_link(project, worktree, f"{skills_directory}/{skill}", skill, changes)
     return True
 
 
@@ -443,8 +481,11 @@ def init_project(project: Project, *, storage: str, shared: set[str], providers:
                 changes.warn(f"Found existing project document {candidate}; preserved it. Reconcile it with the selected canonical document during onboarding.")
     changes.directory(Path(profile["state_dir"]), private=True)
     install_document_view(project, profile, changes)
+    cleanup = Path(profile["document_paths"].get("CLEANUP.md", "/"))
+    cleanup_link = (cleanup.relative_to(project.repository).as_posix() if cleanup.is_relative_to(project.repository)
+                    else "agentic-workflow/CLEANUP.md")
     for worktree in project.worktrees:
-        install_bridge(project, worktree, changes, managed)
+        install_bridge(project, worktree, changes, managed, tuple(profile["document_paths"]), cleanup_link)
     for provider in providers:
         install_provider(project, provider, changes, merge=merge_hooks)
     if git_hooks:

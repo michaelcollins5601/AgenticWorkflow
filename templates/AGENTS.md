@@ -4,7 +4,7 @@ Keep project context current and concise. Use the canonical document paths recor
 
 ## Shared context
 
-At task start, read this policy and scan `BUGS.md` and `DEVELOPMENT.md`. Check relevant entries in the other six documents and follow their evidence links as needed.
+At task start, read this policy and scan `BUGS.md` and `DEVELOPMENT.md`. Check relevant entries in the other six context documents and follow their evidence links as needed. Read `CLEANUP.md` when maintenance is relevant.
 
 | File | Purpose |
 |---|---|
@@ -17,10 +17,13 @@ At task start, read this policy and scan `BUGS.md` and `DEVELOPMENT.md`. Check r
 | INSIGHTS.md | Reusable lessons and principles |
 | DECISIONS.md | Recorded decisions, ownership and approval |
 | ARCHITECTURE.md | System map and technical references |
+| CLEANUP.md | Maintenance findings and validation; review only for relevant maintenance |
 
 Use existing task IDs and check ownership, related work and prior evidence. Register new work with its intended outcome, owner, status, next action and links. Keep one live record per item; link details instead of copying them. Refresh and reconcile records before changing direction or resuming work. Record actual checks, remaining uncertainty and handoffs at completion. Reconcile these documents with relevant changes by every contributor when reviewing or integrating upstream changes. Check the recorded integration revision against current refs, update affected records with source, status and validation, and advance the review checkpoint only for reviewed changes.
 
 When the knowledge-handoff pilot is enabled, record meaningful progress in the bound task entry and completed work under the same ID in COMPLETED.md. Bind significant research or integration with `--knowledge-task`; ordinary read-only questions remain lightweight. Follow the shared skill for advisory findings and optional handoff receipts.
+
+When Simplify is enabled, run the bounded task check after meaningful source changes using the actual bound session and provider. Deep scans require an explicit request. Use the shared `simplify` skill for safe cleanup, reviewed changes, checkpoint commits and risk-appropriate validation.
 
 ## Spec-driven development
 

@@ -141,6 +141,7 @@ def doctor(args: argparse.Namespace) -> int:
     modes = data.get("modes", {})
     print("Modes: " + ", ".join(f"{key}={modes.get(key, 'warn')}" for key in ("codex", "claude", "git")))
     print(f"Knowledge check: {profile.knowledge_check}")
+    print(f"Simplify: {profile.simplify['mode']}")
     for worktree in project.worktrees:
         bridge = worktree / "AGENTS.md"
         if not bridge.is_file():
@@ -362,6 +363,8 @@ def parser() -> argparse.ArgumentParser:
     command.add_argument("action", choices=("status", "enable", "disable"))
     command.add_argument("--provider", action="append", choices=PROVIDERS)
     command.set_defaults(handler=discovery)
+    from .simplify_cli import register_command
+    register_command(sub)
     return root
 
 

@@ -346,6 +346,10 @@ def task_context(settings: Profile, data: dict[str, Any], *, full: bool) -> str:
         parts.append("Knowledge handoff pilot: update the bound task entry after meaningful changes; "
                      "for completed work add its completion entry. For significant non-code research, bind with "
                      "--knowledge-task. Simple read-only questions need no binding. See the shared skill.")
+    if getattr(settings, "simplify", {}).get("mode", "off") != "off":
+        parts.append("Simplify: after actual development changes, use the shared simplify skill for a bounded task check. "
+                     "Pass the actual session ID and provider to `agentic-workflow simplify . --task`. "
+                     "Use --deep only on request. Complex cleanup requires approval and a prior Git checkpoint commit.")
     if settings.document_paths:
         parts.append("Project documents (read task-start policy and registries, then relevant context):\n" +
                      "\n".join(f"- {name}: {path}" for name, path in settings.document_paths.items())[:6000])
@@ -380,15 +384,28 @@ def handle_event(args: argparse.Namespace, payload: dict[str, Any], settings: Pr
     provider = args.provider
     if settings.knowledge_check == "warn":
         from agentic_workflow import knowledge_tracking
+    simplify_enabled = getattr(settings, "simplify", {}).get("mode", "off") != "off"
+    if simplify_enabled:
+        from agentic_workflow import simplify_tracking
     if args.event in {"PreToolUse", "PostToolUse"}:
         paths, opaque = action_targets(payload, cwd)
         target_paths: dict[Scope, set[Path]] = {}
+        maintenance_paths: dict[Scope, set[Path]] = {}
         for path in paths:
             found = scopes.find(path)
             if found and source_target(path, found, settings):
                 target_paths.setdefault(found, set()).add(path)
+                if simplify_enabled:
+                    maintenance_paths.setdefault(found, set()).add(path)
+            elif (simplify_enabled and found and found.repository and path.suffix.lower() in {".md", ".mdx", ".rst", ".txt"}
+                  and path not in settings.document_paths.values()):
+                maintenance_paths.setdefault(found, set()).add(path)
         targets = set(target_paths)
         if args.event == "PostToolUse":
+            if simplify_enabled:
+                for target, observed_paths in maintenance_paths.items():
+                    with Sessions(settings, target, args.session_id).state(provider, event=True) as data:
+                        simplify_tracking.observe(settings, target, data, observed_paths)
             if settings.knowledge_check == "warn" and scope and knowledge_tracking.sync_command(payload):
                 with Sessions(settings, scope, args.session_id).state(provider, event=True) as data:
                     data["knowledge_sync"] = True
@@ -408,11 +425,18 @@ def handle_event(args: argparse.Namespace, payload: dict[str, Any], settings: Pr
             with Sessions(settings, target, args.session_id).state(provider, event=True) as data:
                 if settings.knowledge_check == "warn":
                     knowledge_tracking.watch(settings, target, data, target_paths[target])
+                if simplify_enabled:
+                    simplify_tracking.watch(settings, target, data, maintenance_paths.get(target, set()))
                 data["mutation_count"] = data.get("mutation_count", 0) + 1
-        if scope and any(target != scope for target in targets):
+        if simplify_enabled:
+            for target in maintenance_paths.keys() - targets:
+                with Sessions(settings, target, args.session_id).state(provider, event=True) as data:
+                    simplify_tracking.watch(settings, target, data, maintenance_paths[target])
+        observed = targets | set(maintenance_paths)
+        if scope and any(target != scope for target in observed):
             with Sessions(settings, scope, args.session_id).state(provider, event=True) as data:
                 linked = set(data.get("linked_scopes", []))
-                linked.update(str(target.directory) for target in targets if target != scope)
+                linked.update(str(target.directory) for target in observed if target != scope)
                 data["linked_scopes"] = sorted(linked)
         if problems:
             return result("warn", "Workflow SDD advisory: " + " ".join(problems))
@@ -456,6 +480,10 @@ def handle_event(args: argparse.Namespace, payload: dict[str, Any], settings: Pr
                     incoming = knowledge_tracking.upstream(settings, item, data)
                     if incoming and incoming not in reminders:
                         reminders.append(incoming)
+                if simplify_enabled:
+                    cleanup_notice = simplify_tracking.reminder(settings, item, data)
+                    if cleanup_notice and cleanup_notice not in reminders:
+                        reminders.append(cleanup_notice)
         if validation_pending:
             reminders.insert(0, "Source edits were attempted since the last recorded validation. Run applicable checks, record evidence and update the relevant register before handoff.")
         if reminders:
@@ -491,9 +519,13 @@ def metadata_command(args: argparse.Namespace, settings: Profile, scopes: Scopes
                        "approval_ref": args.approval_ref,
                        "approved_digest": digest if args.approval_ref and not incomplete else None}
             handoff_warnings = []
+            simplify_warning = None
             if not same_task:
                 if settings.knowledge_check == "warn" and previous.get("task_id"):
                     handoff_warnings, _ = knowledge_tracking.check(settings, scope, data)
+                if getattr(settings, "simplify", {}).get("mode", "off") != "off" and previous.get("task_id"):
+                    from agentic_workflow import simplify_tracking
+                    simplify_warning = simplify_tracking.reminder(settings, scope, data)
                 stats = data.get("knowledge_stats")
                 data.clear()
                 if stats and settings.knowledge_check == "warn":
@@ -509,6 +541,8 @@ def metadata_command(args: argparse.Namespace, settings: Profile, scopes: Scopes
                         "level": args.level, "ready_for_source_edits": not problems, "problems": problems}
             if handoff_warnings:
                 response["previous_handoff_warnings"] = handoff_warnings
+            if simplify_warning:
+                response["previous_simplify_warning"] = simplify_warning
             return response
         if args.command == "record-handoff":
             if settings.knowledge_check != "warn":

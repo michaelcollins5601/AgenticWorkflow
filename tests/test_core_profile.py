@@ -30,6 +30,8 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(profile.state_key_version, 2)
         self.assertEqual(profile.modes, {"codex": "warn", "claude": "warn", "git": "warn"})
         self.assertEqual(profile.knowledge_check, "off")
+        self.assertEqual(profile.simplify, {"mode": "off", "protected_paths": [],
+                                           "regenerable_files": {}, "validation_commands": []})
         self.assertFalse(profile.protected_branches)
         self.assertIsNone(profile.pr_base)
         self.assertFalse(profile.source_dirs)
@@ -60,6 +62,16 @@ class ProfileTests(unittest.TestCase):
             {"task_id_pattern": "[unterminated"}, {"raw_advisory_suffixes": ["no-dot"]},
             {"knowledge_check": "enforce"}, {"knowledge_check": True}, {"knowledge_check": None},
             {"knowledge_check": ["warn"]},
+            {"simplify": None}, {"simplify": {"mode": "enforce"}},
+            {"simplify": {"unknown": True}}, {"simplify": {"protected_paths": ["../outside"]}},
+            {"simplify": {"protected_paths": ["foo/./bar"]}},
+            {"simplify": {"regenerable_files": {"../other": ["make", "{output}"]}}},
+            {"simplify": {"regenerable_files": {"*.generated": ["make", "{output}"]}}},
+            {"simplify": {"regenerable_files": {"doc.txt": ["make"]}}},
+            {"simplify": {"regenerable_files": {"doc.txt": ["{output}"]}}},
+            {"simplify": {"validation_commands": ["pytest"]}},
+            {"simplify": {"validation_commands": [["pytest", 4]]}},
+            {"simplify": {"validation_commands": [["", "arg"]]}},
         ]
         for values in invalid:
             with self.subTest(values=values):
@@ -75,6 +87,21 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(profile.knowledge_check, "warn")
         self.assertEqual(profile.mode_for("codex"), "enforce")
         self.assertEqual(profile.mode_for("claude"), "warn")
+
+
+    def test_simplify_profile_opt_in_and_commands_are_not_executed(self):
+        profile = self.load(knowledge_check="warn", modes={"codex": "enforce"}, simplify={
+            "mode": "auto", "protected_paths": ["docs/decisions", "migrations"],
+            "regenerable_files": {"generated/demo.txt": ["missing-command", "--output={output}"]},
+            "validation_commands": [["missing-command", "--check"]],
+        })
+        self.assertEqual(profile.simplify, {
+            "mode": "auto", "protected_paths": ["docs/decisions", "migrations"],
+            "regenerable_files": {"generated/demo.txt": ["missing-command", "--output={output}"]},
+            "validation_commands": [["missing-command", "--check"]],
+        })
+        self.assertEqual(profile.knowledge_check, "warn")
+        self.assertEqual(profile.mode_for("codex"), "enforce")
 
 
 if __name__ == "__main__":

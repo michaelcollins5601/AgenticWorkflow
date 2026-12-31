@@ -9,13 +9,13 @@ Start with `agentic-workflow onboard <project-path> --provider codex` or use `--
 Read-only discovery comes first:
 
 1. Locate the Git root and registered worktrees, inspect branch and pending changes, and identify existing working instructions. Examine repository documentation, applicable constraints, issue history, roadmap, decisions, architecture and CI/build/test entry points.
-2. Compare the existing sources with the intended nine documents. Identify overlapping records, conflicts, current work, missing evidence and unknown decision owners.
+2. Compare the existing sources with the intended nine context documents and optional maintenance register. Identify overlapping records, conflicts, current work, missing evidence and unknown decision owners.
 3. Resolve straightforward mappings from evidence. Ask the project owner about substantive choices that remain, such as access, authority, inconsistent policies, shareable material or future scope.
 4. Populate the canonical files from verified sources within the approved onboarding scope. Preserve original content and IDs, link detailed documents, and mark missing or provisional facts. Review the result with the owner.
 
 An old document can remain an important historical source. Keep a single current record for each active task or decision, and reference its source instead of maintaining parallel status text. Existing instructions, regulatory obligations and team conventions continue to apply.
 
-## The nine working documents
+## The nine working context documents
 
 | Always read at task start | Purpose |
 |---|---|
@@ -69,3 +69,7 @@ Use the [shared skill](../skills/agentic-workflow/SKILL.md) for precise provider
 - **Provider hooks and Git guard** apply local checks using a per-project profile. Start in warning mode and review the actual coverage in real sessions before enabling enforcement.
 
 The same manual process works with other agents. Automatic provider support depends on the installed adapters and the agent client exposing compatible hook events.
+
+## Optional Simplify maintenance
+
+Each new project includes a `CLEANUP.md` maintenance register, read when Simplify or related maintenance is relevant. Enable the independent per-project Simplify mode through the CLI; start with warning-only checks and activate automatic safe cleanup after reviewing evidence. The shared [Simplify guide](simplify.md) describes the bounded task check, explicit deep scan, candidate validation, approved complex scope and mandatory pre-change Git checkpoint. Ordinary read-only work needs no cleanup scan.

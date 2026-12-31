@@ -10,7 +10,7 @@ Read the installed project's root instructions and canonical profile. The `agent
 ## Onboard a project
 
 1. Discover the selected repository, its worktrees, branch, remote references and uncommitted work using read-only inspection. Review applicable AGENTS/CLAUDE instructions, README, contribution and security policy, existing decisions, roadmap, issue records, architecture and CI/test configuration.
-2. Map the nine working documents to existing sources. Identify overlaps, contradictions, unknown authorities and privacy boundaries. Verify project scope, branch conventions and validation from evidence; distinguish existing rules, proposed choices and open questions.
+2. Map the nine working context documents and the optional maintenance register to existing sources. Identify overlaps, contradictions, unknown authorities and privacy boundaries. Verify project scope, branch conventions and validation from evidence; distinguish existing rules, proposed choices and open questions.
 3. Ask only for consequential missing choices, such as approval owners, shared/private storage, product priorities and conflicting policies that evidence cannot resolve. Explain the tradeoff. Preserve existing content and record unverified claims as unknown.
 4. Populate or update the canonical files only within the user's approved onboarding scope, retaining existing task IDs and source links. Leave existing instructions, production code, credentials and private data in place. Review the result with the user.
 
@@ -67,3 +67,7 @@ python3 "$WORKFLOW_ROOT/agentic_workflow/guard.py" --profile "$PROFILE" record-h
 ```
 
 Use `progress`, `blocked` or `completed` to describe the actual state. Repeat `--document` for relevant additional documents, or omit it when only the task's usual records need an update. The pilot is advisory, including when provider code enforcement is enabled. Review any reported missing content or stale integration checkpoint and update it truthfully. See [knowledge handoff coverage](../../docs/workflow.md#knowledge-handoff-pilot).
+
+## Simplify maintenance
+
+Use the shared [Simplify skill](../simplify/SKILL.md) for an explicit maintenance request. When Simplify is opted in, finish meaningful source-edit tasks with the bounded `agentic-workflow simplify . --task --session-id "$SESSION_ID" --provider codex` check (use the actual provider). Read `CLEANUP.md` only when cleanup is relevant. A fast task check remains scoped to the task; a deep scan requires an explicit request and complex cleanup requires scoped approval and a pre-change Git checkpoint. Revalidate after actual simplification changes before recording final task validation and handoff.
