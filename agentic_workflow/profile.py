@@ -26,6 +26,7 @@ DEFAULT_PRIVATE_NAMES = frozenset({
     "id_rsa", "id_ed25519", "id_ecdsa", "CLAUDE.local.md",
 })
 DEFAULT_TASK_ID_PATTERN = r"[A-Z][A-Z0-9]*-[A-Z0-9][A-Z0-9-]{0,47}"
+FEATURES = ("recovery", "coordination", "validation", "reuse", "review", "maintenance")
 SIMPLIFY_MODES = ("off", "warn", "auto")
 
 
@@ -160,6 +161,9 @@ class Profile:
     knowledge_check: str = "off"
     simplify: dict[str, Any] = field(default_factory=simplify_defaults)
 
+    workflow_features: dict[str, bool] = field(default_factory=dict)
+    validation_rules: list[dict] = field(default_factory=list)
+
     @classmethod
     def load(cls, profile_path: str | Path) -> Profile:
         path = absolute_path(str(profile_path), "profile")
@@ -218,6 +222,12 @@ class Profile:
         authorities = data.get("authorities", {})
         if not isinstance(validation_commands, (list, dict)) or not isinstance(authorities, (list, dict)):
             raise ProfileError("validation_commands and authorities must be arrays or objects.")
+        features = data.get("workflow_features", {})
+        if not isinstance(features, dict) or any(k not in FEATURES or type(v) is not bool for k,v in features.items()):
+            raise ProfileError("workflow_features requires known feature names and boolean values.")
+        rules = data.get("validation_rules", [])
+        if not isinstance(rules, list) or not all(isinstance(rule, dict) for rule in rules):
+            raise ProfileError("validation_rules must be a list of rule objects.")
         return cls(path, project_id, name, repo, root, state_dir, state_key_version, storage, document_paths, spec_roots,
                    protected, pr_base, relative_entries(data, "private_directories"),
                    relative_entries(data, "private_names", DEFAULT_PRIVATE_NAMES, basename=True),
@@ -226,7 +236,7 @@ class Profile:
                    relative_entries(data, "source_dirs", DEFAULT_SOURCE_DIRS),
                    relative_entries(data, "source_excluded_dirs", DEFAULT_SOURCE_EXCLUDED_DIRS),
                    task_id_pattern, {key: modes.get(key, "warn") for key in MODE_KEYS}, validation_commands, authorities,
-                   knowledge_check, simplify_config(data.get("simplify", {})))
+                   knowledge_check, simplify_config(data.get("simplify", {})), features, rules)
 
     def mode_for(self, provider: str | None) -> str:
         return self.modes.get(provider, "warn")

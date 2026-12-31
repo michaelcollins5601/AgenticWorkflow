@@ -24,8 +24,33 @@ def guard_command(profile, provider, event, payload):
     ]
 
 
+def _recovery_enabled(profile):
+    # Keep the legacy subprocess for projects outside this pilot.
+    with Path(profile).open("rb") as stream:
+        raw = stream.read(1024 * 1024 + 1)
+    if len(raw) > 1024 * 1024:
+        raise ValueError("Oversized profile")
+    data = json.loads(raw)
+    features = data.get("workflow_features") if isinstance(data, dict) else None
+    return isinstance(features, dict) and features.get("recovery") is True
+
+
 def call_guard(profile, provider, payload):
     event = payload["hook_event_name"]
+    try:
+        inline = _recovery_enabled(profile)
+    except (ValueError, OSError):
+        inline = False
+    if inline:
+        # Reuse the hook interpreter. Same guard and state, one less process.
+        if __package__ in (None, ""):
+            sys.path.insert(0, str(GUARD_PATH.parents[1]))
+        from agentic_workflow import guard
+        settings = guard.Profile.load(profile)
+        args = argparse.Namespace(provider=provider, cwd=payload["cwd"],
+                                  session_id=guard.session_id(payload["session_id"]),
+                                  event="Stop" if event == "SubagentStop" else event)
+        return guard.handle_event(args, payload, settings, guard.Scopes(settings))
     result = subprocess.run(
         guard_command(profile, provider, event, payload), input=json.dumps(payload),
         capture_output=True, text=True, timeout=8, check=True,

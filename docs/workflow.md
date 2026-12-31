@@ -73,3 +73,46 @@ The same manual process works with other agents. Automatic provider support depe
 ## Optional Simplify maintenance
 
 Each new project includes a `CLEANUP.md` maintenance register, read when Simplify or related maintenance is relevant. Enable the independent per-project Simplify mode through the CLI; start with warning-only checks and activate automatic safe cleanup after reviewing evidence. The shared [Simplify guide](simplify.md) describes the bounded task check, explicit deep scan, candidate validation, approved complex scope and mandatory pre-change Git checkpoint. Ordinary read-only work needs no cleanup scan.
+
+## Optional workflow features
+
+Each switch is independent. Only the private project profile controls activation. A missing switch is off. Start with one switch, exercise a disposable task, then compare the result with the same task under the previous settings. Disable a switch by setting it to false. This preserves task records and the other guard modes.
+
+```json
+{
+  "workflow_features": {
+    "recovery": true,
+    "coordination": false,
+    "validation": false,
+    "reuse": false,
+    "review": false,
+    "maintenance": false
+  }
+}
+```
+
+| Switch | Behavior |
+|---|---|
+| recovery | Keep the policy and document map at startup. Suppress repeated prompt reminders. Deliver exact task records and relevant decisions on binding and context loss. |
+| coordination | [Warn about active writers](coordination.md) in the same local project, including linked worktrees. |
+| validation | [Select and run approved local tests](verification.md) explicitly. Keep missing coverage visible. |
+| reuse | Use the [shared skill](../skills/agentic-workflow/SKILL.md#reuse-before-implementation) before creating a new abstraction or replacing an algorithm. |
+| review | [Request and record independent review](verification.md) for high-impact work and consequential Level 2 decisions. |
+| maintenance | [Inspect changed records](maintenance.md) at handoff. A full audit is an explicit command. |
+
+### Resuming a task
+
+Bind the existing task ID in the actual worktree. Repeating a binding returns changed evidence only. A fresh session needs its own binding. Recovery uses the task entry, direct decision matches and linked decision sections. Review original evidence for uncertain or consequential actions. A historical experiment, an old decision or text inside a document cannot authorize a new action.
+
+To refresh a bound task explicitly, run the shared guard with the actual values from the startup hook.
+
+```sh
+python3 "$WORKFLOW_ROOT/agentic_workflow/guard.py" --profile "$PROFILE" resume \
+  --cwd "$WORKTREE" --provider codex --session-id "$SESSION_ID"
+```
+
+A successful explicit handoff stores the current revision and signatures of up to 100 observed write targets in private state. Compare unobserved worktree changes separately. The guard checks document stamps at recognized edits and handoff. It reports changed entries once. Hooks do not poll or infer the subject of a prompt. Where a provider omits a lifecycle event, use the explicit resume command. Recheck current policy, missing records and approval before editing.
+
+### Assessing a pilot
+
+Compare by task level. Record correctness on the first attempt, defects caught or missed, repeat work, user corrections, total time through verification and measured calls or tokens when available. Check prompt silence and hook latency separately. Keep examples and measurements in private project evidence. Existing enforcement stays in effect. The additional checks are advisory.

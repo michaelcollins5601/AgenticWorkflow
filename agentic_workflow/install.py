@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .identity import project_identity, registry_root
-from .profile import simplify_defaults
+from .profile import FEATURES, simplify_defaults
 
 CENTRAL = Path(__file__).resolve().parents[1]
 DOCUMENTS = (
@@ -243,6 +243,8 @@ def new_profile(project: Project, storage: str, shared: set[str], display_name: 
         "raw_advisory_suffixes": [],
         "modes": {"codex": "warn", "claude": "warn", "git": "warn"},
         "validation_commands": [],
+        "workflow_features": dict.fromkeys(FEATURES, False),
+        "validation_rules": [],
         "authorities": {},
         "simplify": simplify_defaults(),
     }

@@ -378,10 +378,45 @@ def task_context(settings: Profile, data: dict[str, Any], *, full: bool) -> str:
     return "\n\n".join(parts)
 
 
+def handoff_notices(settings, scope, data):
+    """Independent, advisory features. Never run validation or review here."""
+    features = settings.workflow_features
+    if not data.get("task_id"):
+        return []
+    notices = []
+    if features.get("maintenance"):
+        from agentic_workflow import maintenance
+        notices.append(maintenance.check(settings, scope, data))
+    if features.get("recovery"):
+        from agentic_workflow import recovery
+        notices.append(recovery.refresh(settings, scope, data, "check"))
+    if features.get("validation"):
+        from agentic_workflow import validation
+        notices.append(validation.reminder(data))
+    if features.get("review"):
+        from agentic_workflow import review
+        notices.append(review.reminder(data))
+    return [message for message in notices if message]
+
+
 def handle_event(args: argparse.Namespace, payload: dict[str, Any], settings: Profile, scopes: Scopes) -> dict[str, str]:
     cwd = absolute(args.cwd)
+    if (args.event == "UserPromptSubmit" and settings.workflow_features.get("recovery")
+            and cwd in (settings.repo, settings.root)):
+        # An unchanged prompt only clears the adjacent startup retry marker.
+        scope = Scope(cwd, cwd == settings.repo)
+        session = Sessions(settings, scope, args.session_id)
+        if session.path(args.provider).exists():
+            with session.state(args.provider, event=True) as data:
+                data.pop("startup", None)
+        return result()
     scope = scopes.find(cwd)
     provider = args.provider
+    features = settings.workflow_features
+    if features.get("recovery"):
+        from agentic_workflow import recovery
+    if features.get("coordination"):
+        from agentic_workflow import coordination
     if settings.knowledge_check == "warn":
         from agentic_workflow import knowledge_tracking
     simplify_enabled = getattr(settings, "simplify", {}).get("mode", "off") != "off"
@@ -401,6 +436,26 @@ def handle_event(args: argparse.Namespace, payload: dict[str, Any], settings: Pr
                   and path not in settings.document_paths.values()):
                 maintenance_paths.setdefault(found, set()).add(path)
         targets = set(target_paths)
+        docs = set(paths).intersection(settings.document_paths.values())
+        if scope and paths and features:
+            from agentic_workflow.knowledge import document_path
+            for name in settings.document_paths:
+                if any(path.name == settings.document_paths[name].name for path in paths):
+                    mapped = document_path(settings, scope, name)
+                    if mapped in paths:
+                        docs.add(mapped)
+        notice = ""
+        if scope and features.get("recovery") and args.event == "PreToolUse":
+            with Sessions(settings, scope, args.session_id).state(provider, event=True) as data:
+                data.pop("startup", None)
+        if docs and scope and args.event == "PostToolUse":
+            with Sessions(settings, scope, args.session_id).state(provider, event=True) as data:
+                if features.get("maintenance"):
+                    from agentic_workflow import maintenance
+                    maintenance.observe(settings, scope, data, docs)
+                if features.get("recovery"):
+                    notice = recovery.refresh(settings, scope, data, "check", docs)
+
         if args.event == "PostToolUse":
             if simplify_enabled:
                 for target, observed_paths in maintenance_paths.items():
@@ -412,8 +467,8 @@ def handle_event(args: argparse.Namespace, payload: dict[str, Any], settings: Pr
             for target, edited in target_paths.items():
                 relative = sorted(str(path.relative_to(target.directory)) for path in edited)
                 if git(target.directory, "diff", "--check", "--", *relative) is None:
-                    return result("warn", "Workflow SDD: a targeted git diff --check reported an issue or was unavailable. Inspect the edited source paths before continuing.")
-            return result()
+                    return result("warn", "Workflow SDD: a targeted git diff --check reported an issue or was unavailable. Inspect the edited source paths before continuing.", notice)
+            return result(context=notice)
         problems = []
         for target in sorted(targets, key=lambda item: str(item.directory)):
             with Sessions(settings, target, args.session_id).state(provider, event=True) as data:
@@ -421,12 +476,26 @@ def handle_event(args: argparse.Namespace, payload: dict[str, Any], settings: Pr
                 problems.extend(f"{target.directory}: {error}" for error in errors)
         if problems and settings.mode_for(provider) == "enforce":
             return result("block", "Workflow SDD: " + " ".join(problems))
+        notices = []
+        if docs and scope and features.get("coordination"):
+            with Sessions(settings, scope, args.session_id).state(provider, event=True) as data:
+                notices.extend(coordination.write(settings, scope, data, docs))
         for target in targets:
             with Sessions(settings, target, args.session_id).state(provider, event=True) as data:
                 if settings.knowledge_check == "warn":
                     knowledge_tracking.watch(settings, target, data, target_paths[target])
                 if simplify_enabled:
                     simplify_tracking.watch(settings, target, data, maintenance_paths.get(target, set()))
+                if features.get("recovery"):
+                    notices.append(recovery.refresh(settings, target, data, "check"))
+                if features.get("coordination"):
+                    notices.extend(coordination.write(settings, target, data, target_paths[target]))
+                if features.get("validation") or features.get("review"):
+                    from agentic_workflow import validation
+                    validation.watch(data, target, target_paths[target])
+                if features.get("recovery"):
+                    names = {str(p.relative_to(target.directory)) for p in target_paths[target]}
+                    data["recovery_paths"] = sorted(names.union(data.get("recovery_paths", [])))[:100]
                 data["mutation_count"] = data.get("mutation_count", 0) + 1
         if simplify_enabled:
             for target in maintenance_paths.keys() - targets:
@@ -438,8 +507,9 @@ def handle_event(args: argparse.Namespace, payload: dict[str, Any], settings: Pr
                 linked = set(data.get("linked_scopes", []))
                 linked.update(str(target.directory) for target in observed if target != scope)
                 data["linked_scopes"] = sorted(linked)
+        context = "\n".join(filter(None, notices))
         if problems:
-            return result("warn", "Workflow SDD advisory: " + " ".join(problems))
+            return result("warn", "Workflow SDD advisory: " + " ".join(problems), context)
         if opaque:
             arguments = payload.get("tool_input", {})
             tool_directory = cwd
@@ -451,16 +521,27 @@ def handle_event(args: argparse.Namespace, payload: dict[str, Any], settings: Pr
                 with Sessions(settings, command_scope, args.session_id).state(provider, event=True) as data:
                     _, unbound = validate_binding(data, command_scope, scopes)
                     if unbound:
-                        return result("warn", "Workflow SDD cannot determine all destinations of this command. Bind the selected code worktree before source changes; opaque commands are advisory only.")
-        return result()
+                        return result("warn", "Workflow SDD cannot determine all destinations of this command. Bind the selected code worktree before source changes; opaque commands are advisory only.", context)
+        return result(context=context)
     if scope is None:
         return result()
     with Sessions(settings, scope, args.session_id).state(provider, event=True) as data:
         if args.event in {"SessionStart", "SubagentStart", "PreCompact"}:
             data.setdefault("seen", True)
-            return result(context=task_context(settings, data, full=True))
+            policy = task_context(settings, data, full=True)
+            if features.get("recovery"):
+                if not recovery.startup(data, args.event, payload, policy):
+                    return result()
+                recipient = dict(data) if args.event == "SubagentStart" else data
+                brief = recovery.refresh(settings, scope, recipient, "restore")
+                if brief:
+                    policy += "\n\n" + brief
+            return result(context=policy)
         if args.event == "UserPromptSubmit":
             data.setdefault("seen", True)
+            if features.get("recovery"):
+                data.pop("startup", None)
+                return result()
             return result(context=task_context(settings, data, full=False))
         linked = data.get("linked_scopes", [])
     if args.event == "Stop":
@@ -469,6 +550,7 @@ def handle_event(args: argparse.Namespace, payload: dict[str, Any], settings: Pr
         linked_targets = [scopes.find(absolute(path)) for path in linked]
         for item in {scope, *(target for target in linked_targets if target)}:
             with Sessions(settings, item, args.session_id).state(provider, event=True) as data:
+                reminders.extend(handoff_notices(settings, item, data))
                 count = data.get("mutation_count", 0)
                 if count > 0 and data.get("validated_mutation_count", -1) < count and data.get("reminded_mutation_count", -1) < count:
                     data["reminded_mutation_count"] = count
@@ -499,6 +581,16 @@ def metadata_command(args: argparse.Namespace, settings: Profile, scopes: Scopes
     if settings.knowledge_check == "warn":
         from agentic_workflow import knowledge_tracking
     with Sessions(settings, scope, args.session_id).state(args.provider) as data:
+        features = settings.workflow_features
+        if args.command == "resume":
+            if not features.get("recovery") or not data.get("task_id"):
+                raise ValueError("Resume requires enabled recovery and an existing binding.")
+            from agentic_workflow import recovery
+            return {"task_id": data["task_id"], "context": recovery.refresh(settings, scope, data, "resume")}
+        if args.command == "release":
+            from agentic_workflow import coordination
+            warnings = coordination.release(settings, data)
+            return {"status": "pending" if warnings else "released", "warnings": warnings}
         if args.command == "bind":
             if len(args.task_id) > 128 or not settings.task_id_pattern.fullmatch(args.task_id):
                 raise ValueError("Task ID must match the profile task_id_pattern.")
@@ -539,22 +631,47 @@ def metadata_command(args: argparse.Namespace, settings: Profile, scopes: Scopes
             _, problems = validate_binding(data, scope, scopes)
             response = {"status": "bound", "scope": str(scope.directory), "task_id": args.task_id,
                         "level": args.level, "ready_for_source_edits": not problems, "problems": problems}
+            if any(features.values()):
+                response["features"] = sorted(key for key, enabled in features.items() if enabled)
+            if features.get("recovery"):
+                from agentic_workflow import recovery
+                brief = recovery.refresh(settings, scope, data, "bind")
+                if brief:
+                    response["context"] = brief
+            if features.get("coordination") and args.provider:
+                from agentic_workflow import coordination
+                conflicts = coordination.bind(settings, scope, data, args.provider, args.session_id)
+                if conflicts:
+                    response["coordination"] = conflicts
+            if features.get("maintenance"):
+                from agentic_workflow import maintenance
+                maintenance.start(settings, scope, data)
             if handoff_warnings:
                 response["previous_handoff_warnings"] = handoff_warnings
             if simplify_warning:
                 response["previous_simplify_warning"] = simplify_warning
             return response
         if args.command == "record-handoff":
-            if settings.knowledge_check != "warn":
+            if settings.knowledge_check != "warn" and not any(features.values()):
                 return {"status": "disabled", "knowledge_check": settings.knowledge_check}
             if not data.get("task_id"):
                 raise ValueError("Bind the task before recording a knowledge handoff.")
             if any(name not in settings.document_paths for name in args.document):
                 raise ValueError("Additional handoff documents must be canonical names in the profile.")
-            findings, _ = knowledge_tracking.check(settings, scope, data, status=args.status,
-                                                  required_documents=args.document)
+            findings = []
+            if settings.knowledge_check == "warn":
+                findings, _ = knowledge_tracking.check(settings, scope, data, status=args.status,
+                                                      required_documents=args.document)
+            if features.get("recovery") and not findings:
+                from agentic_workflow import recovery
+                recovery.save_checkpoint(settings, scope, data)
+            advisory = handoff_notices(settings, scope, data)
+            if not findings and args.status == "completed" and features.get("coordination"):
+                from agentic_workflow import coordination
+                advisory.extend(coordination.release(settings, data))
             return {"status": "incomplete" if findings else "recorded", "task_id": data["task_id"],
-                    "scope": str(scope.directory), "problems": findings}
+                    "scope": str(scope.directory), "problems": findings,
+                    **({"advisories": advisory} if advisory else {})}
         if args.command == "record-validation":
             if not data.get("task_id"):
                 raise ValueError("Bind the task before recording validation.")
@@ -564,7 +681,8 @@ def metadata_command(args: argparse.Namespace, settings: Profile, scopes: Scopes
             data["validated_mutation_count"] = data.get("mutation_count", 0)
             return {"status": "recorded", "task_id": data["task_id"], "scope": str(scope.directory)}
         _, problems = validate_binding(data, scope, scopes)
-        return {"status": "bound" if data.get("task_id") else "unbound", "task_id": data.get("task_id"),
+        return {"status": "bound" if data.get("task_id") else "unbound",
+                **({"recovery_count": data.get("recovery_count", 0)} if features.get("recovery") else {}), "task_id": data.get("task_id"),
                 "level": data.get("level"), "scope": str(scope.directory), "ready_for_source_edits": not problems,
                 "problems": problems, "validation_ref": data.get("validation_ref"), "mode": settings.mode_for(args.provider),
                 "knowledge_check": settings.knowledge_check, "knowledge_stats": data.get("knowledge_stats", {})}
@@ -574,7 +692,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", required=True, help="Absolute project profile JSON path")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("bind", "status", "record-validation", "record-handoff", "event"):
+    for name in ("bind", "status", "resume", "release", "record-validation", "record-handoff", "event"):
         subparser = commands.add_parser(name)
         subparser.add_argument("--session-id", required=True)
         subparser.add_argument("--cwd", required=True)

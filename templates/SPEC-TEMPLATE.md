@@ -15,6 +15,7 @@ Status: Draft / Ready / Approved / Implemented
 ## Plan
 
 - Selected approach and rationale.
+- Optional when reuse is enabled and relevant — identify an existing implementation to extend or explain why the contracts must stay separate.
 - Affected components, interfaces, dependencies and responsibilities.
 - Implementation steps in dependency order, with checkpoints where needed.
 

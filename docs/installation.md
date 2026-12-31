@@ -128,3 +128,7 @@ agentic-workflow simplify /path/to/project --deep --dry-run
 ```
 
 The default is `off`; `warn` provides findings and bounded handoff advisories. Opt into `auto` after reviewing the project's pilot. Simplify uses the existing profile and shared skill; the [maintenance guide](simplify.md) explains storage, candidate handling, and approval/validation boundaries.
+
+## Optional workflow features
+
+New profiles include six disabled switches and an empty validation rule list. Older profiles retain the same defaults without migration. Follow the [feature guide](workflow.md#optional-workflow-features) to pilot one switch at a time. Edit the trusted local profile, preserve unrelated keys and confirm the resulting switches with `agentic-workflow doctor .`. Use a fresh binding after changing features. Existing provider hook commands remain unchanged.

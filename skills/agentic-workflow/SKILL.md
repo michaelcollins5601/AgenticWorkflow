@@ -71,3 +71,17 @@ Use `progress`, `blocked` or `completed` to describe the actual state. Repeat `-
 ## Simplify maintenance
 
 Use the shared [Simplify skill](../simplify/SKILL.md) for an explicit maintenance request. When Simplify is opted in, finish meaningful source-edit tasks with the bounded `agentic-workflow simplify . --task --session-id "$SESSION_ID" --provider codex` check (use the actual provider). Read `CLEANUP.md` only when cleanup is relevant. A fast task check remains scoped to the task; a deep scan requires an explicit request and complex cleanup requires scoped approval and a pre-change Git checkpoint. Revalidate after actual simplification changes before recording final task validation and handoff.
+
+## Optional workflow features
+
+Use only the switches enabled in the project's `workflow_features` profile. Routine questions need no new commands. Preserve the startup policy and document map. Keep detailed evidence in the existing task or spec.
+
+- **Recovery.** On continuation check the objective, constraints, superseding decisions, failed approaches, changed evidence and next safe action. Read only missing records and original sources that affect the decision. Ask for a manual refresh with `guard.py resume` using the usual profile, provider, working directory and session ID if context is missing after compaction. Resolve conflicting evidence before the affected decision.
+- **Coordination.** Check overlapping task and file notices. Confirm the other writer's intent and reconcile changes before saving. A branch overlap can require a later merge. Release an abandoned assignment with `guard.py release` using the same session arguments.
+- **Validation.** After Simplify select checks with `agentic-workflow validate . --session-id "$SESSION_ID" --provider codex`. Substitute the actual provider throughout. Inspect the coverage and add `--run` for approved local commands. Record actual results and gaps. Revalidate changed code and keep incomplete or skipped checks visible.
+- **Independent review.** For Level 3 and consequential Level 2, run `agentic-workflow review . --session-id "$SESSION_ID" --provider codex` to inspect scope. Request a permitted independent, read-only review against requirements, diff, tests and risks. Record actual findings and disposition using the command's evidence options. Check fixes against the current fingerprint. Leave unavailable reviews pending. Never treat a review as approval.
+- **Maintenance.** Reconcile flagged records with their sources. Use `agentic-workflow knowledge check . --changed --session-id "$SESSION_ID" --provider codex` to inspect the current task explicitly. Reserve `--full` for a requested audit. See [coverage and limits](../../docs/maintenance.md).
+
+## Reuse before implementation
+
+When `workflow_features.reuse` is enabled, skip extra searches for a typo or routine local fix. Before introducing a helper or replacing an algorithm, inspect the nearest callers, existing interfaces, relevant tests and rejected approaches. Expand the search only while compatibility or ownership remains uncertain. Extend an existing implementation when its behavior fits. Keep similar names with different contracts separate. Capture a material decision in the existing Plan section before approval, linking the evidence. No additional form or repository-wide scan is required.

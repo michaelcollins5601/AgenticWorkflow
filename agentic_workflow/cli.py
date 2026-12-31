@@ -140,6 +140,7 @@ def doctor(args: argparse.Namespace) -> int:
         warnings.append(f"Missing state directory {state}")
     modes = data.get("modes", {})
     print("Modes: " + ", ".join(f"{key}={modes.get(key, 'warn')}" for key in ("codex", "claude", "git")))
+    print("Workflow features: " + (", ".join(sorted(k for k,v in profile.workflow_features.items() if v)) or "off"))
     print(f"Knowledge check: {profile.knowledge_check}")
     print(f"Simplify: {profile.simplify['mode']}")
     for worktree in project.worktrees:
@@ -364,6 +365,9 @@ def parser() -> argparse.ArgumentParser:
     command.add_argument("--provider", action="append", choices=PROVIDERS)
     command.set_defaults(handler=discovery)
     from .simplify_cli import register_command
+    from . import validation, review, maintenance
+    for module in (validation, review, maintenance):
+        module.add_parser(sub)
     register_command(sub)
     return root
 

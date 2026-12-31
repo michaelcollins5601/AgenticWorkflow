@@ -178,7 +178,7 @@ def completed_flat_body(content: str, table: bool, task_id: str, settings: Profi
     return content if all(key == task_id for key, _ in clauses) else "\n".join(related)
 
 
-def record_content(lines: list[tuple[str, bool]], settings: Profile, task_id: str, name: str) -> list[list[str]]:
+def record_content(lines: list[tuple[str, bool]], settings: Profile, task_id: str, name: str, *, headings=False) -> list[list[str]]:
     """Collect exact-ID heading records or flat list/table records, without sibling tasks."""
     records: list[list[str]] = []
     i = 0
@@ -190,12 +190,14 @@ def record_content(lines: list[tuple[str, bool]], settings: Profile, task_id: st
             # A task section ends at its next sibling or an explicit nested task.
             level = len(heading.group(1))
             i += 1
-            body = []
+            body = [line] if headings else []
             while i < len(lines):
                 current, is_structure = lines[i]
                 nested = HEADING.match(current) if is_structure else None
                 if nested and (len(nested.group(1)) <= level or heading_task(current, settings)):
                     break
+                if nested and headings:
+                    body.append(current)
                 if not nested:
                     flat = flat_record(current) if is_structure else None
                     other = flat_task(flat[0], flat[2], settings) if flat else None

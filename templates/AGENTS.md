@@ -27,7 +27,7 @@ When Simplify is enabled, run the bounded task check after meaningful source cha
 
 ## Spec-driven development
 
-Use the shared `agentic-workflow` skill to classify work before code changes.
+Use the shared `agentic-workflow` skill to classify changes and follow the features listed at bind. Recover missing decisions and failed approaches before resuming. Keep routine work focused.
 
 | Level | Required workflow |
 |---|---|
