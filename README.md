@@ -1,6 +1,10 @@
 # AgenticWorkflow
 
-A reusable local workflow for AI-assisted software development. It maintains compact project knowledge, a three-level specification process, and optional provider and Git hooks. Install the shared core once and connect existing repositories; every project retains its own policy, storage model and authority.
+AgenticWorkflow gives AI coding agents shared project memory and a consistent development process. Pick up work in a fresh chat or another provider, coordinate parallel investigations, and recover prior findings, decisions, and validation evidence from the project records.
+
+Install the shared core once and connect Git repositories. Each project controls its own policy, storage, and approvals. Hooks and skills help agents follow the workflow at the appropriate level of effort.
+
+**Status:** Alpha. The core and automated provider adapter tests are available. Live Codex integration has been exercised. Live Claude verification is pending. Treat new hook installations as pilots.
 
 ## What it provides
 
@@ -16,16 +20,27 @@ A reusable local workflow for AI-assisted software development. It maintains com
 
 Use a macOS Git checkout with Git and Python 3.10 or newer. Codex and Claude CLI integrations are optional.
 
-Clone the authorized private remote for AgenticWorkflow to a stable central checkout. Add its `bin/` directory to your PATH.
+Clone AgenticWorkflow to a stable directory and add its launcher to your PATH.
 
 ```sh
+git clone https://github.com/michaelcollins5601/AgenticWorkflow.git
+export PATH="$(pwd)/AgenticWorkflow/bin:$PATH"
+
 agentic-workflow init /path/to/project --dry-run
 agentic-workflow init /path/to/project --storage local --providers codex,claude
 agentic-workflow doctor /path/to/project
 agentic-workflow onboard /path/to/project --provider codex
 ```
 
-The onboarding command prints a tailored prompt for your assistant. Use `--launch` when you want it to start the selected installed CLI. See [installation and storage choices](docs/installation.md) for mixed/tracked documents, provider integration, project paths and central updates.
+Replace `/path/to/project` with an existing Git checkout. Choose only the provider integrations you use, or specify `--providers none` for a manual workflow. The onboarding command prints a tailored prompt for your assistant. Use `--launch` when you want it to start the selected installed CLI. See [installation and storage choices](docs/installation.md) for mixed/tracked documents, provider integration, project paths and central updates.
+
+## Example: parallel bug investigation
+
+A developer notices intermittent test failures and registers `BUG-01` in `BUGS.md`. Two agents investigate in separate Git worktrees, recording their findings and linking to validation evidence. The next agent reads the relevant task and attempts without needing the original conversations.
+
+After meaningful progress, agents update the same task record. When the fix is completed, they record it in `COMPLETED.md` and close their task binding. Later changes to that record do not trigger alerts for the closed binding. Rebinding the task retrieves current evidence.
+
+See [the workflow guide](docs/workflow.md) for the task lifecycle and [the shared skill](skills/agentic-workflow/SKILL.md) for practical commands.
 
 ## Optional project discovery
 
@@ -67,3 +82,13 @@ Private or mixed storage keeps designated files outside the repository; local ru
 New hook profiles start in warning mode. Evaluate real provider sessions and Git checks before intentionally enabling enforcement for a project. Hooks can detect selected actions and patterns through supported events. They do not certify code quality, test results or approvals; independent review and remote branch protection remain applicable. Other agents can use the Markdown workflow manually.
 
 Project-specific data, credentials and private instructions stay in the project or private local storage. This repository contains generic templates and shared tooling.
+
+## Contributing
+
+Run the automated suite from the checkout root:
+
+```sh
+python3 -B -m unittest discover -s tests
+```
+
+See [contribution guidelines](CONTRIBUTING.md) and the [MIT license](LICENSE).

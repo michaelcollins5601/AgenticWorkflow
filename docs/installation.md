@@ -4,10 +4,11 @@ AgenticWorkflow initially targets macOS Git checkouts with Python 3.10 or newer 
 
 ## Install the shared checkout
 
-Use the private remote authorized for this application. Keep one central checkout at a stable location so its launcher, skill and hooks can be reused by every project. The following example assumes the repository URL has been supplied in `WORKFLOW_REMOTE`.
+Use the AgenticWorkflow repository or an authorized mirror. Keep one central checkout at a stable location so its launcher, skill and hooks can be reused by every project. The example uses the project repository URL.
 
 ```sh
 WORKFLOW_ROOT="$HOME/Developer/AgenticWorkflow"
+WORKFLOW_REMOTE="https://github.com/michaelcollins5601/AgenticWorkflow.git"
 git clone "$WORKFLOW_REMOTE" "$WORKFLOW_ROOT"
 export PATH="$WORKFLOW_ROOT/bin:$PATH"
 agentic-workflow --help
